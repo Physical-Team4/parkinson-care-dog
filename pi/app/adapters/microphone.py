@@ -6,6 +6,20 @@
 - 장치가 없거나 스트림이 끊기면 예외로 앱을 멈추지 않고 connected=False로 두고, read()에서
   mic_reconnect_interval_s마다 다시 연다. 다시 열면 이전 버퍼와 필터 상태를 버린다.
 - PortAudio 콜백 스레드는 원본 블록을 큐에 넣기만 한다. 변환·증폭은 read()를 부른 쪽 스레드에서.
+
+장치 목록 갱신 (PortAudio 재초기화):
+- PortAudio는 처음 초기화할 때 만든 장치 목록을 계속 쓴다. USB를 다시 꽂아 카드 번호가 바뀌면
+  옛 목록으로는 열 수 없다 (2026-11-29 Pi 실측: 분리 중 옛 목록의 hw:2 열기 → "Cannot get card index for 2").
+  그래서 끊긴 뒤·열기 실패 뒤 다시 열기 전에, 우리 스트림을 완전히 닫은 상태에서 PortAudio를 재초기화한다.
+- 제약: sounddevice의 **비공개 함수** `_terminate()`·`_initialize()`를 쓴다 (0.5.6 기준). 버전이 바뀌면 없어지거나
+  동작이 달라질 수 있다 → 없으면 경고만 하고 옛 목록으로 계속 시도한다. 재초기화 실패도 예외 없이 다음 주기에 다시.
+- 제약: Pa_Terminate는 **프로세스 안의 모든 PortAudio 스트림**을 닫는다. 같은 프로세스에서 이 마이크 말고
+  PortAudio(sounddevice) 스트림을 쓰는 곳이 생기면 이 방식을 다시 검토해야 한다 (지금은 마이크뿐).
+
+끊김 판단 (mic_stall_timeout_s, 기본 1초):
+- Pi 실측에서 USB를 뽑은 뒤 스트림을 닫기 전까지 프로세스 CPU가 코어 하나 100%였다 (닫으면 바로 0%).
+  PortAudio ALSA 스레드가 오류를 되풀이하는 것으로 **추정**하며 근본 원인은 확인하지 않았다.
+  그래서 입력이 끊기면 빨리(1초) 닫는다.
 """
 from __future__ import annotations
 
@@ -54,7 +68,7 @@ class UsbMicrophone:
 
     def __init__(self, device: str | int, *, sample_rate: int | None = None, gain: float = 1.0,
                  block_s: float = 0.1, queue_max_s: float = 2.0, reconnect_interval_s: float = 2.0,
-                 stall_timeout_s: float = 2.0, sd: Any | None = None,
+                 stall_timeout_s: float = 1.0, sd: Any | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         if not gain > 0:
             raise ValueError(f"MIC_GAIN은 0보다 커야 함: {gain}")
@@ -81,6 +95,8 @@ class UsbMicrophone:
         self.device_name: str | None = None
         self._running = False
         self._ever_opened = False
+        self._needs_refresh = False   # 끊김·열기 실패 뒤 → 다음 열기 전에 장치 목록 갱신
+        self._refresh_warned = False
         self._lost_logged = False
         self._next_retry = 0.0
         self._last_data = 0.0
@@ -123,10 +139,16 @@ class UsbMicrophone:
 
     def _try_open(self) -> bool:
         try:
+            if self._sd is None:
+                self._sd = _load_sounddevice()
+            if self._needs_refresh and self._stream is None:
+                self._refresh_devices()
             self._open()
+            self._needs_refresh = False
             return True
         except Exception as e:  # noqa: BLE001 - 장치 없음, PortAudio 오류 등 → 나중에 다시
             self._stream = None
+            self._needs_refresh = True
             with self._cond:
                 self._stats.open_failures += 1
             self._next_retry = self._clock() + self.reconnect_interval_s
@@ -135,9 +157,31 @@ class UsbMicrophone:
                 self._lost_logged = True
             return False
 
+    def _refresh_devices(self) -> None:
+        """PortAudio 재초기화로 장치 목록 갱신. 우리 스트림이 닫힌 상태에서만 부른다. 실패해도 예외 없음."""
+        assert self._stream is None, "스트림이 열린 채로 PortAudio를 재초기화하면 안 됨"
+        sd = self._sd
+        terminate, initialize = getattr(sd, "_terminate", None), getattr(sd, "_initialize", None)
+        if terminate is None or initialize is None:
+            if not self._refresh_warned:
+                log.warning("sounddevice에 _terminate/_initialize 없음 → 장치 목록 갱신 못 함 (카드 번호가 바뀌면 재연결 실패 가능)")
+                self._refresh_warned = True
+            return
+        try:
+            terminate()
+        except Exception as e:  # noqa: BLE001 - 이미 종료된 상태 등. 초기화는 그래도 시도
+            log.debug("PortAudio 종료 오류(무시): %s", e)
+        try:
+            initialize()
+        except Exception as e:  # noqa: BLE001 - 다음 주기에 다시 (그때까지 목록 조회·열기는 실패)
+            with self._cond:
+                self._stats.refresh_failures += 1
+            log.warning("PortAudio 재초기화 실패, 다음 시도 때 다시: %s", e)
+            return
+        with self._cond:
+            self._stats.device_refreshes += 1
+
     def _open(self) -> None:
-        if self._sd is None:
-            self._sd = _load_sounddevice()
         sd = self._sd
         devices = sd.query_devices()
         idx = find_input_device(devices, self.device)
@@ -191,6 +235,7 @@ class UsbMicrophone:
         log.warning("마이크 끊김 (%s) → %.0f초마다 다시 연결", reason, self.reconnect_interval_s)
         self._lost_logged = True
         self._close_stream()
+        self._needs_refresh = True
         self._next_retry = self._clock() + self.reconnect_interval_s
 
     # ── PortAudio 콜백 (별도 스레드) ──

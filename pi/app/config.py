@@ -97,7 +97,7 @@ class Settings:
     mic_block_s: float = 0.1                # 덩어리 길이
     mic_queue_max_s: float = 2.0            # 안 읽힌 입력이 이보다 쌓이면 오래된 것부터 버림 (dropped_frames로 표시)
     mic_reconnect_interval_s: float = 2.0   # 장치 없음·끊김 → 이 간격으로 다시 열기
-    mic_stall_timeout_s: float = 2.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄
+    mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
     # pose 모델 .hef 경로 (.env POSE_HEF, 상대 경로면 model_dir 기준. 예: hailo8l/yolov8s_pose.hef).

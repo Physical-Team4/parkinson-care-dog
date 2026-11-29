@@ -152,6 +152,8 @@ class MicStats:
     overflow_count: int = 0         # 장치 입력 overflow 횟수
     reconnects: int = 0             # 연결이 끊긴 뒤 다시 연 횟수
     open_failures: int = 0
+    device_refreshes: int = 0       # 장치 목록 갱신(PortAudio 재초기화) 성공 횟수
+    refresh_failures: int = 0
 
 
 class MicrophoneError(Exception):

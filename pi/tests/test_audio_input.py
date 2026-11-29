@@ -379,3 +379,143 @@ def test_voice_check_window_line():
     line = w.line(connected=True)
     assert "원본 RMS" in line and "버림 10샘플" in line and "연결됨" in line
     assert voice_check.Window().line(connected=False).startswith("입력 없음")
+
+
+# ── 장치 목록 갱신 (PortAudio 재초기화) ──
+class CachingFakeSD(FakeSD):
+    """PortAudio처럼 초기화 때의 장치 목록을 계속 돌려준다. 실제 장치(system)와 번호가 어긋나면 열기 실패."""
+
+    def __init__(self, devices):
+        super().__init__(devices)
+        self.system = list(devices)
+        self.cached = list(devices)
+        self.calls = []
+        self.fail_init = False
+
+    def query_devices(self):
+        if self.cached is None:
+            raise RuntimeError("PortAudio not initialized")
+        return list(self.cached)
+
+    def InputStream(self, **kw):
+        if self.cached is None:
+            raise RuntimeError("PortAudio not initialized")
+        idx = kw["device"]
+        if idx >= len(self.system) or self.system[idx]["name"] != self.cached[idx]["name"]:
+            raise RuntimeError(f"Cannot get card index for {idx}")
+        return super().InputStream(**kw)
+
+    def _terminate(self):
+        self.calls.append(("terminate", [s.active for s in self.streams]))
+        self.cached = None
+
+    def _initialize(self):
+        self.calls.append(("initialize", None))
+        if self.fail_init:
+            raise RuntimeError("Error initializing PortAudio")
+        self.cached = list(self.system)
+
+
+BUILTIN = {"name": "Built-in", "max_input_channels": 2, "default_samplerate": 44100.0}
+OTHER = {"name": "USB Camera Mic", "max_input_channels": 1, "default_samplerate": 48000.0}
+AB13X = {"name": "AB13X USB Audio: - (hw:2,0)", "max_input_channels": 1, "default_samplerate": 48000.0}
+
+
+def unplug(mic, sd, clock):
+    sd.streams[-1].active = False          # USB 분리 → 스트림 멈춤
+    sd.system = [BUILTIN]
+    assert mic.read(0.01) is None and not mic.connected
+
+
+def test_reconnect_after_device_number_change():
+    sd = CachingFakeSD([BUILTIN, AB13X])
+    mic, _, clock = make_mic(sd=sd)
+    mic.start()
+    assert sd.streams[0].kw["device"] == 1 and sd.calls == []   # 첫 열기는 갱신 안 함
+    unplug(mic, sd, clock)
+    sd.system = [BUILTIN, OTHER, AB13X]                          # 다른 포트·다른 번호로 다시 꽂힘
+    clock.t = 3.0
+    mic.read(0.01)
+    assert mic.connected and sd.streams[-1].kw["device"] == 2  # 이름으로 새 번호를 찾음
+    # 재초기화는 우리 스트림이 모두 닫힌 뒤에만
+    assert sd.calls[0] == ("terminate", [False]) and sd.calls[1][0] == "initialize"
+    st = mic.stats()
+    assert st.reconnects == 1 and st.device_refreshes == 1 and st.refresh_failures == 0
+    sd.streams[-1].feed(np.zeros(4800))
+    c = mic.read(0.01)
+    assert c.after_reconnect and c.seq == 0
+
+
+def test_stale_list_would_fail_without_refresh():
+    """갱신이 없으면 옛 번호로 열려다 실패 (Pi 실측 'Cannot get card index'와 같은 상황)."""
+    sd = CachingFakeSD([BUILTIN, AB13X])
+    sd.system = [BUILTIN, OTHER, AB13X]
+    with pytest.raises(RuntimeError, match="card index"):
+        sd.InputStream(device=find_input_device(sd.query_devices(), "ab13x"), callback=None)
+
+
+def test_refresh_failure_keeps_running_and_retries():
+    sd = CachingFakeSD([BUILTIN, AB13X])
+    mic, _, clock = make_mic(sd=sd)
+    mic.start()
+    unplug(mic, sd, clock)
+    sd.system = [BUILTIN, AB13X]
+    sd.fail_init = True
+    clock.t = 3.0
+    assert mic.read(0.01) is None and not mic.connected          # 예외 없이 계속
+    st = mic.stats()
+    assert st.refresh_failures == 1 and st.open_failures == 1
+    sd.fail_init = False
+    clock.t = 6.0
+    mic.read(0.01)
+    assert mic.connected and mic.stats().device_refreshes == 1
+
+
+def test_refresh_each_retry_while_unplugged_then_found():
+    sd = CachingFakeSD([BUILTIN, AB13X])
+    mic, _, clock = make_mic(sd=sd)
+    mic.start()
+    unplug(mic, sd, clock)
+    for t in (3.0, 6.0):                                         # 뽑혀 있는 동안: 갱신 후 "장치 없음"
+        clock.t = t
+        assert mic.read(0.01) is None
+    assert mic.stats().device_refreshes == 2 and mic.stats().open_failures == 2
+    sd.system = [AB13X, BUILTIN]                                 # 번호 0으로 돌아옴
+    clock.t = 9.0
+    mic.read(0.01)
+    assert mic.connected and sd.streams[-1].kw["device"] == 0
+
+
+def test_missing_private_api_warns_once_and_keeps_trying(caplog):
+    sd = FakeSD(DEVICES)                                         # _terminate/_initialize 없음
+    mic, _, clock = make_mic(sd=sd)
+    mic.start()
+    sd.streams[0].active = False
+    with caplog.at_level(logging.WARNING):
+        mic.read(0.01)
+        clock.t = 3.0
+        mic.read(0.01)
+    assert mic.connected                                         # 같은 번호면 옛 목록으로도 열림
+    assert caplog.text.count("_terminate/_initialize 없음") == 1
+
+
+def test_first_open_failure_refreshes_before_retry():
+    sd = CachingFakeSD([BUILTIN])                                # 부팅 때 마이크 없음
+    mic, _, clock = make_mic(sd=sd)
+    mic.start()
+    assert not mic.connected and sd.calls == []
+    sd.system = [BUILTIN, AB13X]
+    clock.t = 3.0
+    mic.read(0.01)
+    assert mic.connected and mic.stats().device_refreshes == 1
+
+
+def test_stall_default_is_one_second(monkeypatch, tmp_path):
+    monkeypatch.delenv("MIC_DEVICE", raising=False)
+    assert load_settings(tmp_path / "none.env").mic_stall_timeout_s == 1.0
+    mic, _, clock = make_mic(stall_timeout_s=load_settings(tmp_path / "none.env").mic_stall_timeout_s)
+    mic.start()
+    clock.t = 0.9
+    assert mic.read(0.01) is None and mic.connected
+    clock.t = 1.1
+    assert mic.read(0.01) is None and not mic.connected

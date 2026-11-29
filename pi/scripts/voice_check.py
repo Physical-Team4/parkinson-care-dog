@@ -132,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"클리핑: 원본 {100 * raw_clip_sum / total_raw:.3f}% · 증폭 후 {100 * gain_clip_sum / max(total_16k, 1):.3f}%"
               f" (덩어리 최대 {100 * worst_gain_clip:.2f}%)")
     print(f"버퍼 초과로 버린 샘플 {st.queue_dropped_frames} · overflow {st.overflow_count} · "
-          f"재연결 {st.reconnects} · 열기 실패 {st.open_failures}")
+          f"재연결 {st.reconnects} · 열기 실패 {st.open_failures} · 장치 목록 갱신 {st.device_refreshes}"
+          f" (실패 {st.refresh_failures})")
     return 0
 
 
