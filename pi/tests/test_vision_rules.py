@@ -558,7 +558,7 @@ def ghost():
 
 def tracker(confirm_s=None):
     return PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT,
-                         C_S if confirm_s is None else confirm_s)
+                         C_S if confirm_s is None else confirm_s, S_CONF.track_fallback_max_area_ratio)
 
 
 def test_default_confirm_time_positive():
@@ -618,6 +618,47 @@ def test_patient_falls_while_carer_stands_with_default_confirm():
                       (6, [carer(), patient("lying")]))
     _, sent, _ = run_mon(frames, settings=S_CONF)
     assert [p["p_source"] for p in sent] == ["camera"]
+
+
+from dataclasses import replace as _replace  # noqa: E402
+
+
+# ── 화면 끝 조각 (집 시험 2026-11-29: 왼쪽 끝 0.03x0.18 박스가 2분 넘게 "판정 불가"로 잡힘) ──
+def sliver(score=0.55):
+    k = np.zeros((17, 3), np.float32)
+    k[:, 2] = 0.1                                   # 관절이 거의 안 보임 → 판정 불가
+    k[5] = (0.01, 0.36, 0.6)
+    return PersonPose((0.0, 0.33, 0.03, 0.51), score, k)
+
+
+def test_sliver_does_not_hijack_person_entering():
+    """조각만 확정돼 있다가 사라진 순간 다른 자리에 사람이 들어옴 → 조각 번호를 가로채지 않음 (넓이가 1/25)."""
+    tr = tracker()
+    ids = []
+    for now, people in timeline((2, [sliver()]), (2, [pose("standing", dx=0.25)])):
+        ids.append({t.track_id: round(t.bbox[0], 2) for t in tr.update(people, now)[0]})
+    later = ids[-1]
+    assert 1 not in later and len(later) == 1               # 사람은 새 번호
+    # 비교: 넓이 확인을 끄면 예전처럼 가로챔
+    tr2 = PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT, C_S, None)
+    for now, people in timeline((2, [sliver()]), (2, [pose("standing", dx=0.25)])):
+        vis, _ = tr2.update(people, now)
+    assert [t.track_id for t in vis] == [1]
+
+
+def test_sliver_not_counted_as_second_person():
+    """앉아서 안 움직이는 사람 + 화면 끝 조각 → 조각은 사람 수에 안 들어가 F7 알람이 정상으로 남."""
+    n = S_CONF.no_motion_minutes_sitting * 60 + 60
+    _, sent, _ = run_mon(timeline((n, [pose("sitting", dx=0.25), sliver()]), fps=1),
+                         settings=_replace(S_CONF, track_confirm_s=0.0))
+    assert [p["p_source"] for p in sent] == ["no_motion"]
+
+
+def test_fall_with_sliver_reports_one_person():
+    frames = timeline((SETTLE, [pose("standing"), sliver()]), (0.5, lambda t: [pose("lying", t), sliver()]),
+                      (6, [pose("lying"), sliver()]))
+    _, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [(p["p_source"], p["p_detail"]["people"]) for p in sent] == [("camera", 1)]
 
 
 # ── 잠자리 마커 ──
