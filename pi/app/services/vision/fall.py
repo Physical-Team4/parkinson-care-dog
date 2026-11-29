@@ -13,6 +13,9 @@
 
 - 높이·하강은 픽셀이 아니라 **사람 크기(bbox 높이, 몸통 길이) 대비 비율** → 거리와 무관.
 - 기준 자세 = 앉기 또는 서기를 settle_s 이상 유지한 구간에서 엉덩이가 가장 높았던 때.
+  그런 구간이 없으면(화면에 막 들어옴) 눕기 직전 short_ref_window_s 동안 본 앉기·서기(short_ref_min_s 이상)에서
+  엉덩이가 가장 높았던 때를 "짧은 기준"으로 쓴다 (detail ref="short"). 들어와서 바닥에 잠깐 앉았다 눕기 → 알람 없음,
+  들어와서 바로 넘어짐 → 서 있던 엉덩이 높이 대비 크게 내려가 알람.
   (천천히 무너지는 도중 잠깐 웅크린 자세는 settle_s를 못 채워 기준이 되지 않는다)
   단, 일어서서 엉덩이가 기준보다 높아지면 settle_s를 기다리지 않고 바로 기준을 올린다
   (요에서 일어나자마자 쓰러지는 경우를 "스스로 눕기"로 놓치지 않도록).
@@ -68,6 +71,8 @@ class FallConfig:
     lying_only_covered_s: float | None
     covered_min_ratio: float
     sleep_declared_timeout_s: float
+    short_ref_window_s: float = 3.0
+    short_ref_min_s: float = 1.0
 
     @classmethod
     def from_settings(cls, s) -> FallConfig:
@@ -85,6 +90,7 @@ class FallConfig:
             rearm_upright_s=s.fall_rearm_upright_s,
             lying_only_covered_s=s.fall_lying_only_covered_s, covered_min_ratio=s.fall_covered_min_ratio,
             sleep_declared_timeout_s=s.sleep_declared_timeout_s,
+            short_ref_window_s=s.fall_short_ref_window_s, short_ref_min_s=s.fall_short_ref_min_s,
         )
 
 
@@ -119,6 +125,7 @@ class _Ref:
     torso_len: float
     posture: Posture
     bbox_h: float        # 그때의 키 (빠른 하강 비율의 분모)
+    short: bool = False  # 짧은 기준 (settle_s를 못 채움)
 
 
 def classify(f: PoseFeatures, cfg: FallConfig) -> Posture:
@@ -151,6 +158,7 @@ class FallDetector:
         self._last_upright_s: float | None = None
         self._ref_last_s = 0.0                      # 엉덩이가 기준 높이 근처에 있던 마지막 시각 = 낙상 시작
         self._onset_ref: _Ref | None = None         # 이번 누움 직전의 기준 자세 (못 봤으면 None)
+        self._up_hist: deque[tuple[float, _Ref]] = deque()   # 최근 앉기·서기 (짧은 기준용)
         self._onset_s = 0.0
         self._hip_drop = 0.0
         # 쉬는 중 / 마지막 상태 기억 (_reset_tracking에서도 지우지 않음)
@@ -183,12 +191,14 @@ class FallDetector:
         return self._resting
 
     def _descent_ratio(self, now: float, head_y: float) -> float:
-        """descent_window_s 안의 머리 하강 / 키. 키는 그 시점 bbox 높이와 기준 자세(유지된 서기·앉기)의 bbox 높이 중
-        큰 값 (천천히 무너질 때 막바지의 작아진 bbox로 나눠 "빠른 하강"으로 잘못 보지 않도록)."""
+        """descent_window_s 안의 머리 하강 / 키. 키는 그 시점 bbox 높이와 기준 자세(유지된 서기·앉기, 없으면 최근
+        short_ref_window_s 동안의 서기·앉기)의 bbox 높이 중 큰 값 (천천히 무너질 때 막바지의 작아진 bbox로 나눠 "빠른 하강"으로 잘못 보지 않도록)."""
         while self._hist and now - self._hist[0][0] > self.cfg.descent_window_s:
             self._hist.popleft()
         up_h = (self._ref.bbox_h if self._ref is not None and self._last_upright_s is not None
                 and now - self._last_upright_s <= self.cfg.onset_max_gap_s else 0.0)
+        if not up_h and self._up_hist:      # 기준 자세가 아직 없음 → 최근 앉기·서기 때의 키 (짧은 기준과 같은 구간)
+            up_h = max(r.bbox_h for _, r in self._up_hist)
         return max((head_y - y0) / max(h0, up_h) for _, y0, h0 in self._hist) if self._hist else 0.0
 
     def _reset_tracking(self) -> None:
@@ -205,6 +215,7 @@ class FallDetector:
         self._seg_posture, self._seg_ref, self._ref = None, None, None
         self._last_upright_s = None
         self._onset_ref = None
+        self._up_hist.clear()
 
     def _track_upright(self, f: PoseFeatures, posture: Posture, now: float) -> None:
         if posture != self._seg_posture:
@@ -216,6 +227,9 @@ class FallDetector:
         if self._ref is not None and f.hip_y < self._ref.hip_y:   # 일어섬 → 기준을 바로 올림
             self._ref = _Ref(f.hip_y, f.torso_len, posture, f.bbox_h)
         self._last_upright_s = now
+        self._up_hist.append((now, _Ref(f.hip_y, f.torso_len, posture, f.bbox_h, short=True)))
+        while now - self._up_hist[0][0] > self.cfg.short_ref_window_s:
+            self._up_hist.popleft()
         # 엉덩이가 아직 기준 높이 근처(느린 낙상 기준의 1/4 이내)면 "기준 자세에 있던 마지막 시각" 갱신
         r = self._ref
         if r is not None and (f.hip_y - r.hip_y) / r.torso_len < self.cfg.slow_hip_drop_ratio / 4:
@@ -230,6 +244,11 @@ class FallDetector:
                 and now - self._last_upright_s <= self.cfg.onset_max_gap_s)
         self._onset_ref = self._ref if seen else None
         self._onset_s = self._ref_last_s if seen else now
+        if not seen:
+            recent = [(t, r) for t, r in self._up_hist if now - t <= self.cfg.short_ref_window_s]
+            if recent and recent[-1][0] - recent[0][0] >= self.cfg.short_ref_min_s:
+                t_hi, r_hi = min(recent, key=lambda x: x[1].hip_y)   # 가장 높은 엉덩이
+                self._onset_ref, self._onset_s, seen = r_hi, t_hi, True
         self._hip_drop = 0.0
         self._unseen_from = None
         m = self._last_seen
@@ -326,7 +345,8 @@ class FallDetector:
             if hips_dropped:
                 return FallAlarm("descent", min(1.0, cfg.conf_descent * mean_conf), fs,
                                  {"path": "descent", "descent_ratio": round(self._descent, 2),
-                                  **({"hip_drop": round(self._hip_drop, 2)} if ref else {}), **detail})
+                                  **({"hip_drop": round(self._hip_drop, 2)} if ref else {}),
+                                  **({"ref": "short"} if ref and ref.short else {}), **detail})
             self._falling_since = None   # 소파·침대에 털썩 눕기: 머리는 빨리 내려갔지만 엉덩이 높이 그대로 → 취소
         if ref is not None:   # 눕는 과정을 봄 → 엉덩이 하강으로 판단 (작으면 스스로 눕기, 알람 없음)
             if self._sleepish() and lying_s >= cfg.slow_confirm_s:
@@ -335,7 +355,7 @@ class FallDetector:
             if self._hip_drop >= cfg.slow_hip_drop_ratio and lying_s >= cfg.slow_confirm_s:
                 return FallAlarm("slow_fall", min(1.0, cfg.conf_slow * mean_conf), self._onset_s,
                                  {"path": "slow_fall", "hip_drop": round(self._hip_drop, 2),
-                                  "from": ref.posture, **detail})
+                                  "from": ref.posture, **({"ref": "short"} if ref.short else {}), **detail})
             if self._hip_drop < cfg.slow_hip_drop_ratio and lying_s >= cfg.slow_confirm_s:
                 self._resting = True   # 엉덩이 그대로 스스로 누움 → 쉬는 중
             return None

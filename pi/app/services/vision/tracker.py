@@ -6,7 +6,7 @@
   3) 그래도 남은 추적 1개 + 검출 1개면 그냥 이음 (한 명뿐인 집에서 쓰러지는 순간 추적이 끊기지 않게)
 max_age_s 동안 안 보인 추적은 끝낸다 (expired로 돌려줌).
 
-가짜 사람 거르기: 새로 나타난 검출은 "후보"로 두고, confirm_frames 프레임 연속으로 보여야 번호를 받는다.
+가짜 사람 거르기: 새로 나타난 검출은 "후보"로 두고, confirm_s 동안 연속으로 보여야 번호를 받는다.
 한 번이라도 안 보이면 후보는 바로 버린다 (바닥 물건·옷이 잠깐씩 사람으로 잡히는 것, 집 시험 2026-11-27).
 후보는 판정에 쓰지 않으므로 알람·사람 수·F7 멈춤에 영향이 없다.
 """
@@ -23,7 +23,7 @@ class Track:
     person: PersonPose
     last_s: float
     seen_now: bool = field(default=True)
-    hits: int = 1               # 연속으로 보인 프레임 수 (후보 확정용)
+    first_s: float = 0.0        # 처음 보인 시각 (후보 확정용)
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -47,12 +47,12 @@ def center_dist_ratio(prev, cur, frame_aspect: float) -> float:
 
 class PersonTracker:
     def __init__(self, iou_min: float, center_max_ratio: float, max_age_s: float, frame_aspect: float,
-                 confirm_frames: int = 1) -> None:
+                 confirm_s: float = 0.0) -> None:
         self.iou_min = iou_min
         self.center_max_ratio = center_max_ratio
         self.max_age_s = max_age_s
         self.frame_aspect = frame_aspect
-        self.confirm_frames = max(1, confirm_frames)
+        self.confirm_s = max(0.0, confirm_s)
         self.tracks: dict[int, Track] = {}      # 확정된 사람 (번호 있음)
         self.tentative: list[Track] = []        # 후보 (track_id=0)
         self._next_id = 1
@@ -93,15 +93,14 @@ class PersonTracker:
         for i, j in pairs:
             t = old[i]
             t.person, t.last_s, t.seen_now = people[j], now, True
-            t.hits += 1
         for j in sorted(free_p):
-            self.tentative.append(Track(0, people[j], now))
+            self.tentative.append(Track(0, people[j], now, first_s=now))
 
         keep: list[Track] = []
         for t in self.tentative:
             if not t.seen_now:
                 continue                        # 끊김 → 가짜로 보고 버림
-            if t.hits >= self.confirm_frames:
+            if now - t.first_s >= self.confirm_s - 1e-9:
                 t.track_id = self._next_id
                 self._next_id += 1
                 self.tracks[t.track_id] = t

@@ -115,8 +115,9 @@ class Settings:
     # 여러 사람 추적: 박스 겹침(IoU) ≥ 이 값이면 같은 사람. 아니면 중심 거리/이전 박스 높이 ≤ center_max_ratio
     track_iou_min: float = 0.3
     track_center_max_ratio: float = 0.8
-    # 새로 나타난 사람은 이 프레임 수만큼 연속으로 보여야 인정 (잠깐씩 잡히는 가짜 사람 거르기). 1=바로 인정
-    track_confirm_frames: int = 5
+    # 새로 나타난 사람은 이 시간 동안 연속으로 보여야 인정 (잠깐씩 잡히는 가짜 사람 거르기). 0=바로 인정
+    # 프레임 수가 아니라 시간 → fps가 달라도 같음 (집 시험 30fps에서 0.3초짜리 가짜가 5프레임 기준을 통과함)
+    track_confirm_s: float = 0.5
     # 공통: 어깨 1개 이상 + 엉덩이 1개 이상 보여야 판정. 아니면 "판정 불가" (팔만 보이는 경우 등)
     vision_lost_tolerance_s: float = 2.0    # 판정 불가 프레임이 이 시간 이내면 직전 상태 유지
     # F6 자세
@@ -131,6 +132,10 @@ class Settings:
     # F6 느린 낙상 vs 스스로 눕기 (엉덩이 높이). 앉기·서기를 settle_s 이상 유지한 자세가 "기준 자세"
     fall_settle_s: float = 5.0
     fall_onset_max_gap_s: float = 15.0      # 기준 자세 → 누움까지 이 시간 안이어야 "눕는 과정을 봄"
+    # 짧은 기준: settle_s를 못 채웠어도(화면에 막 들어옴) 눕기 직전 short_ref_window_s 동안 앉기·서기를
+    # short_ref_min_s 이상 봤으면 그중 가장 높은 엉덩이를 기준으로 쓴다 (집 시험 2026-11-29: 들어와 바닥에 앉았다 눕기 → 오알람)
+    fall_short_ref_window_s: float = 3.0
+    fall_short_ref_min_s: float = 1.0
     # 기준 자세 대비 엉덩이 하강 / 기준 몸통 길이 ≥ 이 값 → 느린 낙상 (소파에 눕기는 엉덩이 높이가 거의 그대로)
     slow_fall_hip_drop_ratio: float = 0.5
     slow_fall_confirm_s: float = 5.0        # 느린 낙상: 누운 자세가 이만큼 이어지면 알람
