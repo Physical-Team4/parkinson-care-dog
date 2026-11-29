@@ -123,6 +123,21 @@ python -m pi.scripts.pose_viewer --video --hef ~/pd-dog-models/hailo8l/yolov8m_p
 | yolov8m_pose | | | | |
 
 - [ ] 고른 모델로 10분 발열: `--seconds 600` → 온도 __ °C, throttled __
+
+- **가짜 사람 (옷·물건) 비교** (2026-11-29 추가): 같은 자리에서 s·m 각각 `--log`로 켜고 메모 구간을 나눠 기록
+  ```bash
+  python -m pi.scripts.pose_viewer --video --markers --log                                                  # s
+  python -m pi.scripts.pose_viewer --video --markers --log --hef ~/pd-dog-models/hailo8l/yolov8m_pose.hef   # m
+  # 메모: "빈 방" (1분, 화면에 아무도 없음) → "가만히 앉기" (1분, 최대한 안 움직임)
+  python -m pi.scripts.vision_log          # 끝나고 각각 요약 (가장 최근 기록)
+  ```
+  - 요약의 `[메모 구간별]`(빈 방에서 사람 수·번호·후보), 번호별 `움직임`(옷은 거의 0, 가만히 앉은 사람과의 차이)·점수를 비교
+  - → `pose_score_threshold`(0.5)와 "안 움직이는 사람 = 물체 의심" 기준을 정한다
+
+| 모델 | 빈 방: 가짜 번호 수 | 빈 방: 1명 이상 % | 가짜 점수 | 가짜 움직임 (중심 최대) | 가만히 앉은 사람 움직임 | 사람 점수 |
+|---|---|---|---|---|---|---|
+| yolov8s_pose | | | | | | |
+| yolov8m_pose | | | | | | |
 - [ ] 결정: ______ (→ `.env` `POSE_HEF`, [decisions.md](decisions.md)에 기록)
 
 **결정 갈림길**: 두 모델 다 누운 사람을 자주 못 잡으면 → 카메라 높이·각도 조정 → 그래도 안 되면 E-FPDS·파인튜닝 검토 ([todo.md](todo.md)).
