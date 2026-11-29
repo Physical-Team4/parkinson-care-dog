@@ -27,6 +27,10 @@
 - 이불 단서: 과정을 못 본 누움에서 상체는 보이는데 무릎·발목이 계속 안 보이면(이불 덮음) lying_only 대기를 늘린다.
 - 잠자리 (at_sleep_spot, monitor가 판단: 취침 시간대 + 잠자리 마커가 누운 사람 근처):
     누운 동안 한 번이라도 잠자리였으면 취침 선언과 같게 본다 (느린 눕기·과정 못 본 누움 → 잠, 빠른 낙상은 알람).
+- 카메라와 일직선으로 누움 (axial_torso_ratio): 낮은 카메라에서는 몸이 납작하게 보여 몸통 각도가 세로에 가깝게 나온다.
+  기준 자세(5초 기준, 없으면 짧은 기준)보다 엉덩이가 slow_hip_drop_ratio 이상 내려갔고, 몸통이 기준 길이의
+  axial_torso_ratio 미만이거나 뒤집혔고(어깨가 엉덩이 아래), bbox가 가로로 넓으면 "누움"으로 본다 (detail axial=true).
+  멀리 걸어가는 사람은 몸통이 짧아지고 엉덩이가 내려가 보일 수 있지만 bbox가 세로로 길어서 제외된다.
 - 판정 불가 프레임(어깨·엉덩이가 안 보임)은 lost_tolerance_s 동안 직전 상태를 유지하고, 넘으면 "none".
 - 알람 후에는 일어서거나 앉은 상태가 rearm_upright_s 이어져야 다음 알람이 가능 (같은 낙상으로 반복 알람 안 함).
 알려진 한계 (실측으로 확인할 것, docs/todo.md):
@@ -73,6 +77,7 @@ class FallConfig:
     sleep_declared_timeout_s: float
     short_ref_window_s: float = 3.0
     short_ref_min_s: float = 1.0
+    axial_torso_ratio: float | None = None
 
     @classmethod
     def from_settings(cls, s) -> FallConfig:
@@ -91,6 +96,7 @@ class FallConfig:
             lying_only_covered_s=s.fall_lying_only_covered_s, covered_min_ratio=s.fall_covered_min_ratio,
             sleep_declared_timeout_s=s.sleep_declared_timeout_s,
             short_ref_window_s=s.fall_short_ref_window_s, short_ref_min_s=s.fall_short_ref_min_s,
+            axial_torso_ratio=s.fall_axial_torso_ratio,
         )
 
 
@@ -172,6 +178,7 @@ class FallDetector:
         self._sleep: str | None = None
         self._spot_seen = False                             # 이번 누움 중 잠자리 마커 근처였음
         self._sleep_since = 0.0
+        self._axial_seen = False                            # 이번 누움에서 일직선 누움 판정이 있었음
 
     def set_sleep_mode(self, on: bool, now: float) -> None:
         """취침 선언("잘게")·해제. 일어서는 모습이 보이면 자동 해제된다."""
@@ -238,6 +245,7 @@ class FallDetector:
     def _start_lying(self, now: float) -> None:
         self._lying_since, self._lying_conf, self._max_torso = now, [], 0.0
         self._lying_n = self._covered_n = 0
+        self._axial_seen = False
         self._spot_seen = False
         self._seg_posture = "lying"
         seen = (self._ref is not None and self._last_upright_s is not None
@@ -264,6 +272,21 @@ class FallDetector:
                 if not same:
                     self._unseen_from = "lying"
 
+    def _axial_lying(self, f: PoseFeatures) -> bool:
+        """카메라와 일직선으로 누움: 기준 자세 대비 엉덩이가 내려갔고 몸통이 짧게/뒤집혀 보이며 bbox가 가로로 넓음."""
+        cfg = self.cfg
+        if cfg.axial_torso_ratio is None:
+            return False
+        r = self._ref
+        if r is None and self._up_hist:
+            r = min((x for _, x in self._up_hist), key=lambda x: x.hip_y)
+        if r is None:
+            return False
+        dropped = (f.hip_y - r.hip_y) / r.torso_len >= cfg.slow_hip_drop_ratio
+        flat = f.torso_inverted or f.torso_len < cfg.axial_torso_ratio * r.torso_len
+        wide = cfg.lying_min_aspect is None or f.bbox_aspect >= cfg.lying_min_aspect
+        return dropped and flat and wide
+
     def _sleepish(self) -> bool:
         return self._sleep is not None or self._spot_seen
 
@@ -287,6 +310,9 @@ class FallDetector:
         else:
             self._last_valid_s, self._last_f = now, f
             posture = classify(f, cfg)
+            axial = posture != "lying" and self._axial_lying(f)
+            if axial:
+                posture = "lying"
             self._posture = posture
             descent = self._descent_ratio(now, f.head_y)
             self._hist.append((now, f.head_y, f.bbox_h))
@@ -295,6 +321,8 @@ class FallDetector:
             if posture == "lying":
                 if self._lying_since is None:
                     self._start_lying(now)
+                if axial:
+                    self._axial_seen = True
                 self._lying_conf.append(f.core_conf)
                 self._lying_n += 1
                 if not f.visible[[13, 14, 15, 16]].any():   # 무릎·발목 모두 안 보임 (상체는 판정 가능)
@@ -337,7 +365,7 @@ class FallDetector:
         lying_s = now - ls
         mean_conf = sum(self._lying_conf) / len(self._lying_conf) if self._lying_conf else 0.0
         detail = {"lying_s": round(lying_s, 1), "torso_deg": round(self._max_torso),
-                  "core_conf": round(mean_conf, 2)}
+                  "core_conf": round(mean_conf, 2), **({"axial": True} if self._axial_seen else {})}
         ref = self._onset_ref
         hips_dropped = ref is None or self._hip_drop >= cfg.slow_hip_drop_ratio
         fs = self._falling_since
