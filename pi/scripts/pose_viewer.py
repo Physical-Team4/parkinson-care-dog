@@ -4,6 +4,7 @@
     python -m pi.scripts.pose_viewer --hef ~/pd-dog-models/hailo8l/yolov8s_pose.hef            # 뼈대만
     python -m pi.scripts.pose_viewer --hef ~/pd-dog-models/hailo8l/yolov8s_pose.hef --video    # 카메라 화면 + 뼈대
     python -m pi.scripts.pose_viewer --markers --video                                         # + 로봇 이동 마커 표시
+    python -m pi.scripts.pose_viewer --markers --video --log      # + 판정 기록 (숫자만, logs/) → python -m pi.scripts.vision_log
     python -m pi.scripts.pose_viewer --markers-only --video                                    # Hailo 없이 카메라 + 마커만
     python -m pi.scripts.pose_viewer --markers-only --video --marker-cm 12 --at-cm 100 --target-id 1
                                                        # + 터미널 Enter로 정량 측정 (3초 준비 후 10초, 반복 가능)
@@ -111,7 +112,7 @@ class Judge:
     """F6·F7 판정을 화면 확인용으로 돌린다. 알람은 Supabase로 보내지 않고 메모리 가짜(MockRemote)에만 쌓인다.
     로봇은 정지 상태로 가정 (ESP32 연결 없이 뷰어만 켜므로)."""
 
-    def __init__(self, settings, marker_view=None) -> None:
+    def __init__(self, settings, marker_view=None, vlog=None) -> None:
         from pi.app.adapters.mock import MockRemote
         from pi.app.models.outbox import Outbox
         from pi.app.services.sync import SyncService
@@ -121,6 +122,7 @@ class Judge:
         self.monitor = VisionMonitor.from_settings(settings, SyncService(Outbox(":memory:"), self.remote))
         self.alarms: list[dict] = []
         self.marker_view = marker_view   # --markers면 같은 프레임 마커로 잠자리 판단
+        self.vlog = vlog                 # --log면 판정 기록 (scripts/vision_log.py)
 
     def __call__(self, people, now_s: float) -> dict:
         markers = self.marker_view.last if self.marker_view else None
@@ -130,6 +132,10 @@ class Judge:
             self.alarms.append({"at": time.strftime("%H:%M:%S"), "source": pl["p_source"],
                                 "confidence": pl["p_confidence"], "detail": pl["p_detail"]})
             log.warning("판정 알람 (전송 안 함): %s", self.alarms[-1])
+            if self.vlog:
+                self.vlog.alarm(now_s, self.alarms[-1])
+        if self.vlog:
+            self.vlog.frame(now_s, people, self.monitor)
         self.alarms = self.alarms[-5:]
         return {"state": pose.state, "resting": self.monitor.resting, "sleep": self.monitor.sleep_mode,
                 "still_s": round(self.monitor.no_motion.still_s(now_s)),
@@ -309,6 +315,8 @@ def main() -> None:
     ap.add_argument("--markers", action="store_true", help="로봇 이동 마커(ArUco) 인식·표시 (CPU 추가 사용)")
     ap.add_argument("--markers-only", action="store_true",
                     help="포즈 추론 없이 카메라 + 마커만 (Hailo·HEF 불필요, F6·F7 판정 끔)")
+    ap.add_argument("--log", action="store_true",
+                    help="판정 기록을 logs/vision-*.jsonl에 저장 (검출 점수·박스·번호·상태·알람, 영상 없음). 터미널 메모+Enter로 표시")
     g = ap.add_argument_group("--markers-only 측정 (터미널에서 Enter로 시작, 3초 준비)")
     g.add_argument("--marker-cm", type=float, help="인쇄한 마커 검은 사각형 한 변 (cm). 기본: .env MARKER_SIZE_CM")
     g.add_argument("--at-cm", type=float, help="카메라~마커 거리 (cm). 측정 때마다 바꿀 수 있음")
@@ -364,7 +372,14 @@ def main() -> None:
             log.warning("MARKER_SIZE_CM·CAMERA_FOCAL_PX 미설정 → 마커 거리·방향 추정 끔 (M0 측정 후 .env)")
 
     latest, stop = Latest(), threading.Event()
-    judge = None if args.markers_only else Judge(s, marker_view)
+    vlog = None
+    if args.log and not args.markers_only:
+        from pi.scripts.vision_log import VisionLog, mark_console, new_log_path
+        vlog = VisionLog(new_log_path())
+        threading.Thread(target=mark_console, args=(vlog,), daemon=True).start()
+    elif args.log:
+        log.warning("--log는 포즈 판정 기록용 → --markers-only에서는 무시")
+    judge = None if args.markers_only else Judge(s, marker_view, vlog)
     if args.markers_only:
         log.info("--markers-only: 포즈 추론·F6·F7 판정 끔 (Hailo 없이 카메라 + 마커만)")
     elif s.sleep_marker_ids and not args.markers:
@@ -391,6 +406,9 @@ def main() -> None:
         server.server_close()
         camera.close()
         estimator.close()
+        if vlog:
+            vlog.close()
+            print(f"기록 저장: {vlog.path} → 요약: python -m pi.scripts.vision_log", flush=True)
 
 
 if __name__ == "__main__":

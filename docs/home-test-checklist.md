@@ -28,7 +28,8 @@ cat .env                               # POSE_HEF, CAMERA_HFLIP/VFLIP 확인
 **뷰어 켜기** (대부분의 확인에 사용)
 ```bash
 # Pi
-python -m pi.scripts.pose_viewer --video --markers
+python -m pi.scripts.pose_viewer --video --markers --log
+#   → 동작 시작 전에 뷰어 터미널에 "v3 바닥 눕기" 같은 메모 + Enter. 끝내고 python -m pi.scripts.vision_log 출력 공유
 # (AI HAT+ 없는 Pi: 마커만) python -m pi.scripts.pose_viewer --video --markers-only
 # 노트북 (새 창, 켜 둔 채로)
 ssh -L 8765:127.0.0.1:8765 jjjkk24@<pi 주소>
