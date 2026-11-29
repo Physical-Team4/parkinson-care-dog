@@ -34,6 +34,7 @@ class PoseFeatures:
     core_conf: float       # 핵심 관절(어깨·엉덩이) 평균 신뢰도
     visible: np.ndarray    # (17,) bool
     keypoints: np.ndarray  # (17, 3)
+    torso_inverted: bool = False   # 어깨가 엉덩이보다 화면 아래 (머리를 카메라 쪽으로 누움 등)
 
 
 def _mid(k: np.ndarray, idx: tuple[int, ...], vis: np.ndarray) -> np.ndarray | None:
@@ -66,7 +67,7 @@ def extract(p: PersonPose, min_conf: float, frame_aspect: float) -> PoseFeatures
         score=p.score, head_y=head_y, hip_y=float(hip[1]), bbox_h=bbox_h, bbox_cx=(x1 + x2) / 2,
         bbox_aspect=(x2 - x1) * frame_aspect / bbox_h,
         torso_deg=torso_deg, torso_len=torso_len, thigh_ratio=thigh,
-        core_conf=float(np.mean(core)), visible=vis, keypoints=k,
+        core_conf=float(np.mean(core)), visible=vis, keypoints=k, torso_inverted=bool(dy < 0),
     )
 
 

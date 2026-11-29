@@ -13,6 +13,8 @@ from pi.app.adapters.base import PersonPose
 from pi.app.config import Settings
 from pi.app.models.outbox import Outbox
 from pi.app.services.sync import SyncService
+from dataclasses import replace as _rep
+
 from pi.app.services.vision.fall import FallConfig, FallDetector, classify
 from pi.app.services.vision.monitor import VisionMonitor
 from pi.app.services.vision.pose_features import extract, pick_primary
@@ -36,6 +38,15 @@ _PTS = {
     # 소파에 누움: 엉덩이가 앉았을 때(sitting) 높이 그대로
     "sofa_lying": ({0: (.20, .66), 5: (.30, .69), 6: (.30, .71), 11: (.55, .69), 12: (.55, .71),
                     13: (.72, .69), 14: (.72, .71), 15: (.88, .69), 16: (.88, .71)}, (.15, .62, .92, .76)),
+    # 카메라와 일직선으로 누움 (낮은 카메라): 몸이 납작하게 보임. away = 머리가 먼 쪽 (어깨가 엉덩이보다 조금 위)
+    "axial_away": ({0: (.50, .855), 5: (.46, .865), 6: (.54, .865), 11: (.47, .88), 12: (.53, .88),
+                    13: (.47, .90), 14: (.53, .90), 15: (.47, .93), 16: (.53, .93)}, (.40, .84, .60, .95)),
+    # toward = 머리가 카메라 쪽 (어깨가 엉덩이보다 아래 = 뒤집혀 보임)
+    "axial_toward": ({0: (.50, .95), 5: (.45, .92), 6: (.55, .92), 11: (.47, .88), 12: (.53, .88),
+                      13: (.48, .865), 14: (.52, .865), 15: (.49, .855), 16: (.51, .855)}, (.40, .84, .60, .96)),
+    # 멀리 걸어감: 작아지고 엉덩이가 화면에서 조금 내려감 (bbox는 세로로 김)
+    "far_standing": ({0: (.50, .62), 5: (.49, .655), 6: (.51, .655), 11: (.49, .75), 12: (.51, .75),
+                      13: (.49, .82), 14: (.51, .82), 15: (.49, .88), 16: (.51, .88)}, (.47, .60, .53, .89)),
 }
 
 
@@ -259,6 +270,51 @@ def test_floor_sit_then_lie_down_no_alarm():
     """바닥에 앉아 있다가 요에 눕기 (좌식 생활) → 엉덩이가 더 내려가지 않음 → 알람 없음."""
     _, alarms = run_fall(timeline((SETTLE, [pose("floor_sit")]),
                                   (3, lambda t: [pose("lying", t, frm="floor_sit")]), (S.fall_lying_only_s + 30, LIE)))
+    assert alarms == []
+
+
+# ── 카메라와 일직선으로 누움 (집 시험 2026-11-29: 카메라 쪽·반대쪽 넘어짐 2/2 놓침) ──
+def test_axial_poses_look_upright_to_angle_rule():
+    """일직선 누움은 몸통 각도만 보면 누움이 아님 (예전에 놓친 이유)."""
+    cfg = FallConfig.from_settings(S)
+    for name in ("axial_away", "axial_toward"):
+        f = feats(pose(name))
+        assert classify(f, cfg) != "lying" and f.bbox_aspect >= 1.0
+    assert feats(pose("axial_toward")).torso_inverted and not feats(pose("standing")).torso_inverted
+
+
+@pytest.mark.parametrize("name", ["axial_away", "axial_toward"])
+def test_slow_fall_along_camera_axis_alarms(name):
+    _, alarms = run_fall(timeline((SETTLE, STAND), (3, lambda t: [pose(name, t)]), (10, [pose(name)])))
+    [(_, a)] = alarms
+    assert a.path in ("slow_fall", "descent") and a.detail["axial"] is True
+
+
+@pytest.mark.parametrize("name", ["axial_away", "axial_toward"])
+def test_fast_fall_along_camera_axis_alarms(name):
+    _, alarms = run_fall(timeline((SETTLE, STAND), (0.5, lambda t: [pose(name, t)]), (8, [pose(name)])))
+    assert [a.path for _, a in alarms] == ["descent"]
+
+
+def test_walking_away_is_not_axial_lying():
+    """멀리 걸어가 작아지고 엉덩이가 내려가 보여도 bbox가 세로로 길면 누움 아님."""
+    f, r = feats(pose("far_standing")), feats(pose("standing"))
+    assert (f.hip_y - r.hip_y) / r.torso_len >= S.slow_fall_hip_drop_ratio      # 엉덩이는 "내려간" 것처럼 보임
+    states, alarms = run_fall(timeline((SETTLE, STAND), (3, lambda t: [pose("far_standing", t)]),
+                                       (S.fall_lying_only_s + 10, [pose("far_standing")])))
+    assert alarms == [] and "lying" not in states
+
+
+def test_floor_sit_then_axial_lie_no_alarm():
+    """바닥에 앉았다가(기준) 카메라와 일직선으로 눕기 → 엉덩이 높이 그대로 → 일직선 판정 안 함, 알람 없음."""
+    _, alarms = run_fall(timeline((SETTLE, [pose("floor_sit")]), (3, lambda t: [pose("axial_away", t, frm="floor_sit")]),
+                                  (S.fall_lying_only_s + 10, [pose("axial_away")])))
+    assert alarms == []
+
+
+def test_axial_rule_can_be_disabled():
+    _, alarms = run_fall(timeline((SETTLE, STAND), (3, lambda t: [pose("axial_away", t)]), (10, [pose("axial_away")])),
+                         cfg=_rep(FallConfig.from_settings(S), axial_torso_ratio=None))
     assert alarms == []
 
 

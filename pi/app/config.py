@@ -127,6 +127,10 @@ class Settings:
     fall_lying_angle_deg: float = 60.0      # 몸통 각도 ≥ 이 값 → 누움 후보
     fall_lying_min_aspect: float | None = 1.0   # 누움은 bbox 가로/세로 ≥ 이 값도 필요 (숙인 자세 제외). None=안 봄
     sit_thigh_max_ratio: float = 0.5        # |무릎y-엉덩이y| / 몸통 길이 < 이 값 → 앉음 (허벅지가 수평)
+    # 카메라와 일직선으로 누움 (낮은 카메라에서 몸통이 짧게·뒤집혀 보여 각도로 못 잡음, 집 시험 2026-11-29 2/2 놓침):
+    # 기준 자세보다 엉덩이가 slow_fall_hip_drop_ratio 이상 내려갔고, 몸통 길이가 기준의 이 비율 미만이거나 뒤집혔고,
+    # bbox가 fall_lying_min_aspect 이상 가로로 넓으면 "누움". None=끔
+    fall_axial_torso_ratio: float | None = 0.5
     # F6 쓰러짐
     fall_descent_window_s: float = 1.0      # 이 시간 안에
     fall_descent_ratio: float = 0.4         # 머리가 (서 있을 때 키의) 이 비율 이상 내려가면 "쓰러지는 중"
