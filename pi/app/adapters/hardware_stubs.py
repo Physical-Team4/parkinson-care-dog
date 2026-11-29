@@ -4,14 +4,4 @@
 """
 from __future__ import annotations
 
-import numpy as np
-
-
-class UsbMicrophone:
-    """TODO(B): sounddevice. 장치 이름은 Settings로."""
-    sample_rate = 16000
-
-    def record(self, seconds: float) -> np.ndarray:
-        raise NotImplementedError
-
-# 카메라 → camera.py, Hailo pose → hailo.py, X1200 → x1200.py, 안전 종료 → host.py
+# 카메라 → camera.py, Hailo pose → hailo.py, X1200 → x1200.py, 안전 종료 → host.py, USB 마이크 → microphone.py

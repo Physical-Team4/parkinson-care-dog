@@ -118,11 +118,69 @@ class ObjectDetector(Protocol):
     def close(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class AudioChunk:
+    """마이크 입력 한 덩어리. 메모리에서만 쓰고 파일로 저장하지 않는다 (음성 원본 저장 금지).
+
+    F4 측정은 raw(증폭·전처리 없음), 음성 인식(VAD·STT·화자)은 speech_16k를 쓴다 (docs/decisions.md D-014 제안).
+    """
+    raw: np.ndarray            # 장치 샘플레이트 원본, float32 모노 -1~1. 증폭·전처리 없음
+    raw_rate: int
+    audio_16k: np.ndarray      # raw를 16kHz로만 바꾼 것 (증폭 없음)
+    speech_16k: np.ndarray     # audio_16k × gain, -1~1로 자름 (인식 경로 입력)
+    gain: float
+    raw_clip_ratio: float      # 원본에서 풀스케일에 닿은 샘플 비율 (마이크 입력 자체가 너무 큼)
+    gain_clip_ratio: float     # 증폭 때문에 잘린 샘플 비율
+    dropped_frames: int        # 이 덩어리 바로 앞에서 버려진 원본 샘플 수 (버퍼 초과). 0이 아니면 앞 덩어리와 끊김
+    overflow: bool             # 이 덩어리 앞에서 장치 입력 overflow 발생 (PortAudio가 샘플을 잃었을 수 있음)
+    after_reconnect: bool      # 연결(재연결) 뒤 첫 덩어리. 앞 덩어리와 이어지지 않음
+    seq: int                   # 연결마다 0부터
+    t: float                   # 받은 시각 (time.monotonic 기준)
+
+    @property
+    def continuous(self) -> bool:
+        """앞 덩어리와 빈틈 없이 이어지는지."""
+        return not (self.dropped_frames or self.overflow or self.after_reconnect)
+
+
+@dataclass
+class MicStats:
+    """연결 후 누적 통계. 버퍼 초과·누락 확인용."""
+    chunks: int = 0
+    raw_frames: int = 0             # 전달한 원본 샘플 수
+    queue_dropped_frames: int = 0   # 버퍼(mic_queue_max_s) 초과로 버린 원본 샘플 수
+    overflow_count: int = 0         # 장치 입력 overflow 횟수
+    reconnects: int = 0             # 연결이 끊긴 뒤 다시 연 횟수
+    open_failures: int = 0
+    device_refreshes: int = 0       # 장치 목록 갱신(PortAudio 재초기화) 성공 횟수
+    refresh_failures: int = 0
+
+
+class MicrophoneError(Exception):
+    """마이크를 찾지 못했거나 열 수 없음, 또는 record()가 정해진 시간 안에 다 받지 못함."""
+
+
 class Microphone(Protocol):
-    sample_rate: int
+    """마이크 입력 (adapters/microphone.py, mock.py). 원본 저장 금지."""
+    sample_rate: int   # record()·*_16k 출력 샘플레이트 (16000)
+
+    @property
+    def connected(self) -> bool: ...
+
+    def start(self) -> None:
+        """스트리밍 시작. 장치가 없어도 예외 없이 connected=False로 두고 read()에서 다시 시도한다."""
+        ...
+
+    def read(self, timeout_s: float) -> AudioChunk | None:
+        """다음 덩어리. 아직 없거나 끊겼으면 None."""
+        ...
+
+    def stop(self) -> None: ...
+    def close(self) -> None: ...
+    def stats(self) -> MicStats: ...
 
     def record(self, seconds: float) -> np.ndarray:
-        """float32 모노, -1~1. 원본 저장 금지."""
+        """seconds만큼 받아 16kHz float32 모노(-1~1, **증폭 없음**)로. 스트리밍 중에는 쓰지 않는다."""
         ...
 
 

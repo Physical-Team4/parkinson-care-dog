@@ -28,6 +28,10 @@ def _int(value: str | None, default: int) -> int:
     return int(value) if value else default
 
 
+def _float(value: str | None, default: float) -> float:
+    return float(value) if value not in (None, "") else default
+
+
 def _opt_int(value: str | None) -> int | None:
     return int(value) if value not in (None, "") else None
 
@@ -81,6 +85,19 @@ class Settings:
     pi_battery_shutdown_pct: float = 10.0   # 미만 → 안전 종료. 5~10 사이에서 부하 테스트 후 조정 (todo.md)
     pi_shutdown_confirm_checks: int = 3     # 연속 N번 확인돼야 종료 (순간 전압 강하 무시)
     power_check_interval_s: float = 5.0
+
+    # ── 마이크 입력 (음성 명령·F4·F5 공통, adapters/microphone.py, docs/setup.md 2-7) ──
+    # 장치 이름 일부(예: AB13X) 또는 PortAudio 번호. 카드 번호는 바뀔 수 있어 이름 권장. None이면 마이크 끔 (경고)
+    mic_device: str | None = None
+    # 입력 샘플레이트. None이면 장치 기본값 (AB13X 48000). 인식용 출력은 항상 16kHz로 변환
+    mic_sample_rate: int | None = None
+    # 인식 경로(speech_16k)에만 쓰는 임시 소프트웨어 증폭. F4 원본(raw)·record()에는 쓰지 않는다.
+    # 기본 1.0 = 끔 (정상 마이크 기준). 장비별 값은 각자 .env에만 (D-014 제안·PR #52, 새 마이크 수령 후 재검증)
+    mic_gain: float = 1.0
+    mic_block_s: float = 0.1                # 덩어리 길이
+    mic_queue_max_s: float = 2.0            # 안 읽힌 입력이 이보다 쌓이면 오래된 것부터 버림 (dropped_frames로 표시)
+    mic_reconnect_interval_s: float = 2.0   # 장치 없음·끊김 → 이 간격으로 다시 열기
+    mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
     # pose 모델 .hef 경로 (.env POSE_HEF, 상대 경로면 model_dir 기준. 예: hailo8l/yolov8s_pose.hef).
@@ -219,6 +236,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_focal_px=_opt_float(env.get("CAMERA_FOCAL_PX")),
         camera_hflip=_bool(env.get("CAMERA_HFLIP"), default=False),
         camera_vflip=_bool(env.get("CAMERA_VFLIP"), default=False),
+        mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
+        mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),
+        mic_gain=_float(env.get("MIC_GAIN"), 1.0),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
     )
