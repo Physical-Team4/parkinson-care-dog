@@ -113,7 +113,7 @@ class VisionMonitor:
                       local_time: Callable[[], time] = _local_time) -> VisionMonitor:
         aspect = s.camera_width / s.camera_height
         tracker = PersonTracker(s.track_iou_min, s.track_center_max_ratio, s.vision_lost_tolerance_s, aspect,
-                                s.track_confirm_frames)
+                                s.track_confirm_s)
         return cls(FallConfig.from_settings(s), NoMotionDetector(NoMotionConfig.from_settings(s), aspect),
                    sync, s.vision_kpt_min_conf, aspect, s.robot_moving_modes, tracker,
                    s.no_motion_pause_multi, clock, s.sleep_marker_ids, s.sleep_hours,

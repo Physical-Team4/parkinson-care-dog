@@ -21,7 +21,7 @@ ASPECT = 640 / 480
 T0 = datetime(2026, 11, 27, 3, 0, tzinfo=timezone.utc)
 S = Settings(mock_hardware=True, supabase_url=None, supabase_service_key=None, esp32_serial_port=None,
              esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."),
-             track_confirm_frames=1)   # 규칙 시험은 바로 인정. 후보 확정은 아래 "가짜 사람" 시험에서 기본값으로
+             track_confirm_s=0.0)   # 규칙 시험은 바로 인정. 후보 확정은 아래 "가짜 사람" 시험에서 기본값으로
 
 # 자세별 관절 (x, y), 프레임 기준 0~1. 인덱스: 0 코, 5·6 어깨, 11·12 엉덩이, 13·14 무릎, 15·16 발목
 _PTS = {
@@ -260,6 +260,49 @@ def test_floor_sit_then_lie_down_no_alarm():
     _, alarms = run_fall(timeline((SETTLE, [pose("floor_sit")]),
                                   (3, lambda t: [pose("lying", t, frm="floor_sit")]), (S.fall_lying_only_s + 30, LIE)))
     assert alarms == []
+
+
+# ── 짧은 기준 (화면에 막 들어와 settle_s를 못 채움, 집 시험 2026-11-29) ──
+FSIT = [pose("floor_sit")]
+SHORT = S.fall_short_ref_min_s + 1          # 짧은 기준이 생기는 시간 (settle_s보다 짧음)
+assert SHORT < S.fall_settle_s
+
+
+def test_appear_floor_sit_then_flop_down_no_alarm():
+    """화면에 들어와 바닥에 2초 앉았다가 빠르게 눕기 → 엉덩이 높이 그대로 → 알람 없음, 쉬는 중 (lying_only도 안 남)."""
+    det = FallDetector(FallConfig.from_settings(S))
+    alarms, states = [], []
+    for now, people in timeline((SHORT, FSIT), (0.5, lambda t: [pose("lying", t, frm="floor_sit")]),
+                                (S.fall_lying_only_s + 30, LIE)):
+        u = det.update(feats(people[0]), now)
+        states.append(u.state)
+        if u.alarm:
+            alarms.append(u.alarm)
+    assert alarms == [] and det.resting and states[-1] == "lying"
+
+
+def test_appear_standing_then_fast_fall_alarms_with_short_ref():
+    _, alarms = run_fall(timeline((SHORT, STAND), (0.5, lambda t: [pose("lying", t)]), (8, LIE)))
+    [(_, a)] = alarms
+    assert a.path == "descent" and a.detail["ref"] == "short" and a.detail["hip_drop"] >= S.slow_fall_hip_drop_ratio
+
+
+def test_appear_standing_then_slow_collapse_alarms_with_short_ref():
+    _, alarms = run_fall(timeline((SHORT, STAND), (3, lambda t: [pose("lying", t)]), (10, LIE)))
+    assert [(a.path, a.detail.get("ref")) for _, a in alarms] == [("slow_fall", "short")]
+
+
+def test_too_brief_upright_gives_no_short_ref():
+    """앉은 모습을 short_ref_min_s보다 짧게 봄 → 기준 없음 → 예전처럼 빠른 하강은 알람 (안전한 쪽)."""
+    _, alarms = run_fall(timeline((S.fall_short_ref_min_s / 2, FSIT),
+                                  (0.5, lambda t: [pose("lying", t, frm="floor_sit")]), (8, LIE)))
+    assert [a.path for _, a in alarms] == ["descent"]
+
+
+def test_short_ref_not_carried_over_unseen_gap():
+    """바닥에 앉은 모습 → 오래 놓침 → 누운 채 발견: 짧은 기준을 쓰지 않음 → lying_only."""
+    _, alarms = run_fall(timeline((SHORT, FSIT), (S.vision_lost_tolerance_s + 2, []), (S.fall_lying_only_s + 2, LIE)))
+    assert [a.path for _, a in alarms] == ["lying_only"]
 
 
 def test_brief_crouch_during_slow_fall_does_not_reset_reference():
@@ -505,7 +548,7 @@ def test_sleep_mode_applies_to_new_person_and_clears_on_wake():
 # ── 가짜 사람 거르기 (후보 확정) ──
 S_CONF = Settings(mock_hardware=True, supabase_url=None, supabase_service_key=None, esp32_serial_port=None,
                   esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."))
-N_CONF = S_CONF.track_confirm_frames
+C_S = S_CONF.track_confirm_s
 
 
 def ghost():
@@ -513,26 +556,41 @@ def ghost():
     return pose("lying", dx=0.3, dy=0.05, score=0.55)
 
 
-def test_default_confirm_frames_above_one():
-    assert N_CONF > 1
+def tracker(confirm_s=None):
+    return PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT,
+                         C_S if confirm_s is None else confirm_s)
+
+
+def test_default_confirm_time_positive():
+    assert C_S > 0
 
 
 def test_flickering_ghost_never_gets_id():
-    """가짜가 N-1 프레임 보였다 사라지기를 반복 → 번호도 안 생기고 보이는 사람은 1명 그대로."""
-    tr = PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT, N_CONF)
+    """가짜가 확정 시간보다 짧게 보였다 사라지기를 반복 → 번호도 안 생기고 보이는 사람은 1명 그대로."""
+    tr = tracker()
+    vis_n = int(round(C_S * 10))              # 10fps에서 (vis_n-1)*0.1초 < C_S 동안 보임
     ids, counts = set(), set()
     for k, (now, _) in enumerate(timeline((30, [None]))):
-        people = [pose("standing", dx=-0.3)] + ([ghost()] if k % N_CONF < N_CONF - 1 else [])
+        people = [pose("standing", dx=-0.3)] + ([ghost()] if k % (vis_n + 1) < vis_n else [])
         vis, _ = tr.update(people, now)
         ids |= {t.track_id for t in vis}
         counts.add(len(vis))
     assert ids == {1} and counts <= {0, 1}
 
 
-def test_steady_person_confirmed_after_n_frames():
-    tr = PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT, N_CONF)
-    seen = [len(tr.update(STAND, k * 0.1)[0]) for k in range(N_CONF + 2)]
-    assert seen == [0] * (N_CONF - 1) + [1] * 3
+def test_steady_person_confirmed_after_confirm_time():
+    tr = tracker()
+    seen = [(round(now, 2), len(tr.update(STAND, now)[0])) for now, _ in timeline((C_S + 0.3, [None]))]
+    assert all(n == (1 if t >= C_S - 1e-6 else 0) for t, n in seen)
+
+
+def test_confirm_is_time_based_at_30fps():
+    """집 시험(30fps) #3: 0.3초(9프레임)짜리 가짜 → 프레임 수로는 통과했지만 시간 기준으로는 안 됨."""
+    tr = tracker()
+    ids = set()
+    for now, people in timeline((0.3, [pose("standing", dx=-0.3), ghost()]), (2, [pose("standing", dx=-0.3)]), fps=30):
+        ids |= {t.track_id for t in tr.update(people, now)[0]}
+    assert ids == {1}
 
 
 def test_ghost_does_not_break_single_person_fast_fall():
