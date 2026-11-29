@@ -278,6 +278,19 @@ with sd.InputStream(device=dev, channels=1, samplerate=sr, blocksize=sr // 4, ca
 EOF
 ```
 
+**앱 마이크 설정 (`.env`, `pi/app/adapters/microphone.py`)**
+- `MIC_DEVICE`: 장치 이름 일부(예: `AB13X`) 또는 번호. 카드 번호는 바뀔 수 있어 이름을 권장. 비우면 마이크 끔 (경고).
+- `MIC_SAMPLE_RATE`: 비우면 장치 기본값 (AB13X 48000). 음성 인식용 신호는 항상 16kHz로 변환한다 (44.1kHz 장치도 가능).
+- `MIC_GAIN`: 음성 인식 경로 임시 증폭. 비우면 1.0(끔). **F4 측정용 원본에는 적용하지 않는다.**
+  장비마다 다르므로 각자 `.env`에만 둔다 (D-014 제안, PR #52에서 검토 중). B의 기존 AB13X는 임시로 5배를 쓰고, 새 마이크를 받으면 다시 정한다.
+
+확인 스크립트 (음성 저장 없음, `pi.main`·Supabase·시리얼 안 씀):
+```bash
+python -m pi.scripts.voice_check --list                     # 입력 장치 목록
+python -m pi.scripts.voice_check --device AB13X --gain 5    # 20초 동안 원본/증폭 후 dBFS, 클리핑 비율, 버퍼 초과·overflow
+```
+`--device`·`--gain`은 그 실행에만 쓰고 `.env`는 바꾸지 않는다. 끝나면 변환 비율(기대 1/3 = 48k→16k), 클리핑, 누락 샘플 요약을 출력한다.
+
 ## 3. Supabase (D가 1회)
 1. Supabase에서 프로젝트 생성 (리전: 서울 `ap-northeast-2` 권장).
 2. SQL Editor에서 [db/migrations/](../db/migrations/) 001 → 004 순서대로 실행 ([db/README.md](../db/README.md)).
