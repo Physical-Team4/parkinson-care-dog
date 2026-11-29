@@ -146,6 +146,71 @@
    - **"넘어진 사람" 검출 모델을 보조로 추가**: bbox 라벨만 필요해 더 쉽다.
    - 어느 쪽이든 hailo8l용 `.hef` 변환(DFC)이 필요하다.
 
+## 음성 계획 (명령·F4·F5)
+담당 B. 코드: `pi/app/services/voice/` (명령·F4·F5 판정), `pi/app/adapters/microphone.py` (마이크 입력).
+결정 기록: [decisions.md](decisions.md) D-014 (장비 역할 확정, 개발 방식 제안). 전처리 검증: [validation/2026-11-27-voice-preprocessing-validation.md](validation/2026-11-27-voice-preprocessing-validation.md) (PR #30).
+사전 기술 검증은 끝났다 (PR #30: 마이크 수음, 소프트웨어 증폭, 잡음 제거 기술 비교, Pi에서 Vosk 실행). 결과·한계는 위 검증 기록 참고.
+이 절은 그 결과를 바탕으로 **프로젝트 코드(`pi/`)에 구현·통합하는 단계**의 계획이다.
+미정 항목은 [todo.md](todo.md)에 모으고 여기에는 계획만 적는다. **이 절의 처리 경로·Phase 구분·테스트 방식은 B의 계획이며 팀 합의가 아니다.**
+
+### 프로젝트 코드 현황 (2026-11-29, main `2e11116`)
+
+| 영역 | 상태 |
+|---|---|
+| 마이크 인터페이스 `Microphone` | 있음. 정해진 초만큼 녹음하는 `record(seconds)`만 있음 (`adapters/base.py`). 계속 흘려 받기는 없음 |
+| 가짜 마이크 `MockMicrophone` | 있음 (16kHz 사인파, `adapters/mock.py`) |
+| 실제 USB 마이크 | 미구현 (`adapters/hardware_stubs.py`의 `UsbMicrophone`, `NotImplementedError`) |
+| 증폭·전처리 | 프로젝트 코드에는 없음 (기술 비교는 PR #30에서 완료, 최종 기술 미확정) |
+| Silero VAD, Vosk 명령 인식·분류 | 프로젝트 코드에는 없음 (Vosk는 PR #30에서 Pi 실행 확인, Pi에 vosk 0.3.45·모델 `vosk-model-small-ko-0.22` 설치됨) |
+| F4 | dB 계산 함수만 (`services/voice/loudness.py`: `rms`, `dbfs`, `estimated_db_spl`, `peak_db`). 세션·시도·성공 판정 없음 |
+| F5 | 없음 |
+| 음성 설정 | `pi/app/config.py`에 없음 |
+| 연동 형식 | 있음: `VoiceSession`, `SpeakerEvent`, `AlertReport("voice")`, `MedicationLog(method="voice")` (`views/api_schemas.py`), 시리얼 `stop`·`walk`·`med_ack` (`views/serial_messages.py`). 없음: `speaker_stats` 갱신 형식, 명령 `ack` 대기 (`robot_controller.py`의 `TODO(B)`) |
+| `pi/main.py` 연결 | 없음 |
+
+- `target_db`(기본 68, 50–90): 대시보드에서 바꾸는 F4 목표 음량. `peak_db`(dBFS + `calibration_offset_db`, 추정 dB SPL)와 비교한다.
+  보정값을 정하기 전에는 이 비교가 의미 없다 ([todo.md](todo.md) "F4 dB 보정 순서").
+
+### 처리 경로 (제안, D-014)
+F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인식 경로에만 들어간다.
+
+```
+마이크 adapter (장치 기본 샘플레이트, 원본 프레임)
+ ├─ F4 경로: 원본 그대로 (증폭·잡음 제거·AGC 없음) → dBFS + calibration_offset_db → peak_db, 지속 시간
+ └─ 인식 경로: 16kHz 변환 → 증폭(설정, 기본 배율 1) + 클리핑 방지 → (선택) 필터·잡음 제거 → VAD
+                 ├─ Vosk (명령어 목록으로 제한) → 명령 분류 → 명령 이벤트
+                 └─ ECAPA-TDNN (F5)
+```
+
+- 증폭 배율을 바꿔도 F4 값이 같아야 한다 → 테스트로 확인한다.
+- B Pi의 AB13X는 48kHz만 지원 → 인식 경로에 16kHz 변환이 필요하다.
+- 명령 이벤트는 처음에는 로그로만 남긴다. 로봇 동작·알람 연결은 담당자 협의 후 ([todo.md](todo.md) "음성 명령 → 동작 연결").
+
+### 개발 순서 (계획, Phase마다 PR 하나 이상)
+
+| Phase | 내용 | 다른 담당자와 협의 |
+|---|---|---|
+| Phase 1 | `config.py` 음성 설정, `microphone.py` (흘려 받기, 16kHz 변환), 가짜 마이크 확장, 개발용 레벨 확인 스크립트 | 불필요 |
+| Phase 2 | 경로 분리 + F4 측정·세션 서비스 + `VoiceSession` 생성 테스트. 판정 기준은 설정값(임시), `main.py`에는 연결 안 함 | 불필요 (시도·성공 정의는 미정, todo) |
+| Phase 3 | 시리얼 `stop` → `ack` 대기 (B 담당 Pi 쪽 UART, 메시지 형식은 기존 그대로) | 불필요 |
+| Phase 4 | Silero VAD | 실행 방식 결정·`environment.yml` 추가 시 팀 공지 |
+| Phase 5 | Vosk 명령어 인식 + 명령 분류 (로그만) | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류 |
+| Phase 6 | F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | 실행 방식·저장 위치·등록 시작 위치 결정 후 |
+| Phase 7 | 명령 → 동작 연결, `main.py` 통합 | A·C·D 협의 후. 안전 명령은 맨 나중 |
+
+### 독립 테스트 방식
+실제 로봇·공유 DB 없이 개발한다.
+- 단위 테스트(`pytest pi/tests`): 가짜 마이크가 합성 신호(크기를 아는 사인파, 무음, 짧은 소리 연속)를 내게 해서 dB·경로 분리·VAD 흐름을 확인한다.
+- DB: 가짜 저장소와 대기열에 쌓이는 `Op`만 확인한다. Supabase에 접속하지 않는다.
+- 시리얼: 가짜 시리얼로 `stop` → `ack` 흐름만 확인한다.
+- Pi 실기기: 개발용 스크립트(`pi/scripts/`, `vision_log.py`처럼 앱 본체와 분리)로 마이크만 쓴다. 메인 앱·DB·시리얼을 쓰지 않고, 결과는 화면에만 출력하며 음성을 저장하지 않는다.
+- Vosk·모델이 필요한 테스트는 모델이 없으면 건너뛴다.
+
+### 새 마이크 수령 후 확정할 값
+B 장비 재검증으로 정하고, 최종 값은 A 장비에서 다시 확인한다 (방법·기준은 추후 협의, D-014).
+입력 볼륨, 증폭 배율, 전처리 사용 여부·강도, VAD 임계값·최소 발화 길이, Vosk 명령 판정 기준, 화자 인식 임계값,
+`calibration_offset_db`(소음계), F4 성공 기준, 30cm·1m·2m 인식률, 팬·서보 소음 환경 성능.
+
 ## 모델 파일
 가중치는 레포에 넣지 않는다. 받는 위치·명령은 `pi/scripts/download_models.sh`에 적는다.
 - F6·F7 pose(A): Hailo Model Zoo hailo8l `.hef` → `~/pd-dog-models/hailo8l/` ([setup.md](setup.md) 2-3-2).
