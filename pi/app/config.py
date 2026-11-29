@@ -115,6 +115,8 @@ class Settings:
     # 여러 사람 추적: 박스 겹침(IoU) ≥ 이 값이면 같은 사람. 아니면 중심 거리/이전 박스 높이 ≤ center_max_ratio
     track_iou_min: float = 0.3
     track_center_max_ratio: float = 0.8
+    # 새로 나타난 사람은 이 프레임 수만큼 연속으로 보여야 인정 (잠깐씩 잡히는 가짜 사람 거르기). 1=바로 인정
+    track_confirm_frames: int = 5
     # 공통: 어깨 1개 이상 + 엉덩이 1개 이상 보여야 판정. 아니면 "판정 불가" (팔만 보이는 경우 등)
     vision_lost_tolerance_s: float = 2.0    # 판정 불가 프레임이 이 시간 이내면 직전 상태 유지
     # F6 자세
