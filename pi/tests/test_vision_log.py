@@ -52,3 +52,6 @@ def test_summary_motion_and_segments(tmp_path):
     assert "[메모 구간별]" in text
     seg = [ln for ln in lines if ln.startswith("  📝 가만히 앉기 (")]
     assert seg and "2명" in seg[0]
+    i = lines.index(seg[0])
+    assert lines[i + 1].startswith("      기준 사람 자세:")
+    assert "[판정 가능한 사람 수 (F7 기준)]" in text

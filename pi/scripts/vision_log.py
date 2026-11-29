@@ -112,20 +112,27 @@ def _motion(track: list[tuple[float, list[float]]]) -> str:
     return f"움직임: 중심 최대 {spread:.3f}, {step}, 높이 변화 {(hs[-1] - hs[0]) / h:.3f}"
 
 
+def _judgeable(r: dict) -> int:
+    """이 프레임에서 자세 판정이 되는 사람 수 (monitor의 사람 수·F7 여러 명 멈춤과 같은 기준)."""
+    return sum(1 for d in r["det"] if d[5] and (r["states"].get(str(d[5])) or ["none"])[0] != "none")
+
+
 def _segments(lines: list[dict]) -> list[str]:
-    """메모부터 다음 메모(또는 끝)까지 구간별: 사람 수, 생긴 번호, 후보 수."""
+    """메모부터 다음 메모(또는 끝)까지 구간별: 판정 가능한 사람 수(F7과 같은 기준), 기준 사람의 자세 비율, 번호, 후보 수."""
     out, marks = [], [r for r in lines if "mark" in r]
     for i, m in enumerate(marks):
         end = marks[i + 1]["t"] if i + 1 < len(marks) else float("inf")
         fr = [r for r in lines if "det" in r and m["t"] <= r["t"] < end]
         if not fr:
             continue
-        cnt = Counter(sum(1 for d in r["det"] if d[5]) for r in fr)
+        cnt = Counter(_judgeable(r) for r in fr)
         ids = sorted({d[5] for r in fr for d in r["det"] if d[5]})
         cand = sum(1 for r in fr for d in r["det"] if not d[5])
         out.append(f"  📝 {m['mark']} ({fr[0]['at']}~{fr[-1]['at']}, {fr[-1]['t'] - fr[0]['t']:.0f}초): 사람 수 "
                    + ", ".join(f"{k}명 {v * 100 / len(fr):.0f}%" for k, v in sorted(cnt.items()))
                    + f" / 보인 번호 {ids if ids else '없음'} / 후보 {cand}개")
+        st = Counter((r["states"].get(str(r["focus"])) or ["없음"])[0] if r.get("focus") else "없음" for r in fr)
+        out.append("      기준 사람 자세: " + ", ".join(f"{k} {v * 100 / len(fr):.0f}%" for k, v in st.most_common()))
     return out
 
 
@@ -167,6 +174,8 @@ def summarize(lines: list[dict]) -> str:
     flips = sum(1 for a, b in zip(frames, frames[1:])
                 if sum(1 for d in a["det"] if d[5]) != sum(1 for d in b["det"] if d[5]))
     out.append(f"  사람 수가 바뀐 횟수 {flips}")
+    jc = Counter(_judgeable(r) for r in frames)
+    out.append("[판정 가능한 사람 수 (F7 기준)] " + ", ".join(f"{k}명 {v * 100 / len(frames):.0f}%" for k, v in sorted(jc.items())))
 
     # 후보 (확정 안 된 검출)
     cand = [(r, d) for r in frames for d in r["det"] if not d[5]]
