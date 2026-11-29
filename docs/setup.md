@@ -164,6 +164,10 @@ ssh -L 8765:127.0.0.1:8765 <user>@<pi 주소>
   `python -m pi.scripts.pose_viewer --markers-only --video`. 눈으로 확인하는 용도이고, 인식률·초점거리 같은 수치는 `marker_test.py`로 잰다.
   화면을 보면서 재려면 `--marker-cm 12 --at-cm 100 --target-id 1 --note "정면"`을 붙이고 터미널에서 Enter
   (3초 준비 → 기본 10초, `150 형광등 30도`처럼 거리·메모를 바꿔 반복). 결과는 marker_test.py와 같은 계산이고 "스트리밍 병행"으로 표시된다.
+- `--log`: 판정 기록을 `logs/vision-날짜-시각.jsonl`에 남긴다 (프레임마다 검출 점수·박스·사람 번호·상태, 알람).
+  **영상·사진·키포인트는 기록하지 않는다.** `logs/`는 커밋 금지(.gitignore). 뷰어 터미널에 메모를 치고 Enter
+  (`v3 바닥 눕기 시작`) → 기록에 표시된다. 끝낸 뒤 `python -m pi.scripts.vision_log`(가장 최근 기록 요약)를 실행해
+  출력만 공유하면 된다: 생긴 번호 수·사람별 시간·사람 수 변화·후보(가짜 가능) 검출 점수와 위치·메모와 알람 시간순.
 
 ### 2-4. ESP32 시리얼 포트 고정 (TODO)
 `/dev/ttyUSB0` 번호가 바뀔 수 있으니 udev 규칙으로 `/dev/pd-dog-esp32` 고정 예정.
