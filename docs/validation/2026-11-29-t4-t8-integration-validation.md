@@ -29,6 +29,10 @@ T7(넘어짐)은 이번에 시험하지 않았다. ESP32의 설정 반영, 끊�
 | 미장착 | X1200 UPS → 앱 시작 경고 2건(`/dev/i2c-1` 없음, `X1200_PLD_POWER_OK_LEVEL` 미설정), `pi_battery_pct`·`pi_charging` null. 예상대로 |
 | 시험 전 설정 | `target_bpm=100`, `target_db=68`, `follow_limit_cm=180`, 복약 일정은 id 1 `17:10`만 켜짐 (id 2–5 꺼짐) |
 
+**검증 전제 (단일 로봇·공유 DB 단독 사용):** 이 검증은 MVP 전제인 로봇 1대·환자 1명 환경에서, 시험 동안 공유 Supabase에 로봇 데이터를 쓰는 곳이
+이 Pi 앱 한 곳뿐인 조건으로 진행했다 (D PC 중계 꺼짐). 다른 Pi 앱이나 PC 중계가 같은 Supabase에 동시에 기록하는 경우의 동작은 이 기록의 범위가 아니며,
+여러 로봇 데이터 분리·동시 시험 지원은 별도 기능 개선 작업으로 다룬다.
+
 시험 내내 `mode`는 대부분 `charging`이었다. 시험자 기록으로는 실제로 MechDog 충전기를 연결한 상태였다.
 따라서 이번 기록으로는 [T3 재검증](2026-11-28-esp32-serial-reconnection-validation.md) 8절의 "충전기 없이 `charging`" 문제를 판단할 수 없다.
 
