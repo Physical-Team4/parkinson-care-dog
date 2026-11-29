@@ -126,7 +126,7 @@ bash pi/scripts/download_models.sh --probe                 # 버전별 yolov8s_p
 MZ_VERSION=v2.xx.0 bash pi/scripts/download_models.sh      # ✅ 나온 가장 높은 버전으로 yolov8s_pose, yolov8m_pose 받기
 ```
 - 받은 파일마다 `parse-hef`로 열리는지·대상이 HAILO8L인지 확인하고, 출처 URL·sha256을 `SOURCES.txt`에 남긴다.
-- `.env`에 `POSE_HEF=hailo8l/yolov8s_pose.hef` (모델 선택 전에는 비워 둠 → 비전 끔).
+- `.env`에 `POSE_HEF=hailo8l/yolov8m_pose.hef` (모델 선택 전에는 비워 둠 → 비전 끔). s는 걸린 옷을 사람으로 자주 잡음 → m 권장 ([D-013](decisions.md)).
 - 결과 (2026-11-26, A, HailoRT 4.23.0): `--probe`에서 **v2.12.0 ~ v2.20.0 모두** yolov8s_pose가 열리고 대상 HAILO8L.
   가장 높은 **v2.20.0** 사용.
   - yolov8s_pose.hef sha256 `bff48661fd1b5085f256bcdcb5b460938f3f24a7421f189cfbbd74b74065d0d7`

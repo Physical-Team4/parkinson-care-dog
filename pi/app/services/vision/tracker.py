@@ -4,6 +4,8 @@
   1) 박스 겹침(IoU) 큰 쌍부터
   2) 남은 것끼리 중심 거리 / 이전 박스 높이 < center_max_ratio (빠른 낙상은 박스 모양이 급히 바뀌어 IoU가 작다)
   3) 그래도 남은 추적 1개 + 검출 1개면 그냥 이음 (한 명뿐인 집에서 쓰러지는 순간 추적이 끊기지 않게)
+     단 박스 넓이 차이가 fallback_max_area_ratio배 이내일 때만 (쓰러져도 넓이는 비슷: 세로로 길던 박스가 가로로 길어짐.
+     화면 끝의 가는 조각 박스가 지나가는 사람을 가로채지 않게, 집 시험 2026-11-29)
 max_age_s 동안 안 보인 추적은 끝낸다 (expired로 돌려줌).
 
 가짜 사람 거르기: 새로 나타난 검출은 "후보"로 두고, confirm_s 동안 연속으로 보여야 번호를 받는다.
@@ -30,6 +32,10 @@ class Track:
         return self.person.bbox
 
 
+def area(b) -> float:
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
 def iou(a, b) -> float:
     x1, y1 = max(a[0], b[0]), max(a[1], b[1])
     x2, y2 = min(a[2], b[2]), min(a[3], b[3])
@@ -47,15 +53,22 @@ def center_dist_ratio(prev, cur, frame_aspect: float) -> float:
 
 class PersonTracker:
     def __init__(self, iou_min: float, center_max_ratio: float, max_age_s: float, frame_aspect: float,
-                 confirm_s: float = 0.0) -> None:
+                 confirm_s: float = 0.0, fallback_max_area_ratio: float | None = None) -> None:
         self.iou_min = iou_min
         self.center_max_ratio = center_max_ratio
         self.max_age_s = max_age_s
         self.frame_aspect = frame_aspect
         self.confirm_s = max(0.0, confirm_s)
+        self.fallback_max_area_ratio = fallback_max_area_ratio
         self.tracks: dict[int, Track] = {}      # 확정된 사람 (번호 있음)
         self.tentative: list[Track] = []        # 후보 (track_id=0)
         self._next_id = 1
+
+    def _similar_area(self, a, b) -> bool:
+        if self.fallback_max_area_ratio is None:
+            return True
+        lo, hi = sorted((area(a), area(b)))
+        return hi <= lo * self.fallback_max_area_ratio
 
     def update(self, people: list[PersonPose], now: float) -> tuple[list[Track], list[Track]]:
         """반환: (지금 보이는 확정 추적, 이번에 끝난 확정 추적). 이번에 확정된 추적은 보이는 추적에 포함."""
@@ -88,7 +101,9 @@ class PersonTracker:
 
         # 확정된 사람이 1명뿐이고 그 사람과 검출 1개만 남았으면 이음 (후보는 세지 않음)
         if n_conf == 1 and free_t == {0} and len(free_p) == 1:
-            pairs.append((free_t.pop(), free_p.pop()))
+            j = next(iter(free_p))
+            if self._similar_area(old[0].bbox, people[j].bbox):
+                pairs.append((free_t.pop(), free_p.pop()))
 
         for i, j in pairs:
             t = old[i]
