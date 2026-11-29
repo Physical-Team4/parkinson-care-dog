@@ -91,6 +91,44 @@ def _where(b: list[float]) -> str:
     return f"{h}·{v} (중심 {cx:.2f},{cy:.2f} 크기 {b[2] - b[0]:.2f}x{b[3] - b[1]:.2f})"
 
 
+def _motion(track: list[tuple[float, list[float]]]) -> str:
+    """번호 하나의 박스 움직임 (키 = 박스 높이 중간값 대비). 옷·물건은 거의 0, 사람은 가만히 있어도 조금 움직인다."""
+    if len(track) < 2:
+        return "움직임 -"
+    hs = sorted(b[3] - b[1] for _, b in track)
+    h = max(hs[len(hs) // 2], 1e-6)
+    cs = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for _, b in track]
+    mx = sorted(c[0] for c in cs)[len(cs) // 2]
+    my = sorted(c[1] for c in cs)[len(cs) // 2]
+    spread = max(((x - mx) ** 2 + (y - my) ** 2) ** 0.5 for x, y in cs) / h
+    steps, last = [], None                       # 1초 간격 이동
+    for (t, _), c in zip(track, cs):
+        if last is None or t - last[0] >= 1.0:
+            if last is not None:
+                steps.append(((c[0] - last[1][0]) ** 2 + (c[1] - last[1][1]) ** 2) ** 0.5 / h)
+            last = (t, c)
+    st = sorted(steps)
+    step = f"1초 이동 중간 {st[len(st) // 2]:.3f}/최대 {st[-1]:.3f}" if st else "1초 이동 -"
+    return f"움직임: 중심 최대 {spread:.3f}, {step}, 높이 변화 {(hs[-1] - hs[0]) / h:.3f}"
+
+
+def _segments(lines: list[dict]) -> list[str]:
+    """메모부터 다음 메모(또는 끝)까지 구간별: 사람 수, 생긴 번호, 후보 수."""
+    out, marks = [], [r for r in lines if "mark" in r]
+    for i, m in enumerate(marks):
+        end = marks[i + 1]["t"] if i + 1 < len(marks) else float("inf")
+        fr = [r for r in lines if "det" in r and m["t"] <= r["t"] < end]
+        if not fr:
+            continue
+        cnt = Counter(sum(1 for d in r["det"] if d[5]) for r in fr)
+        ids = sorted({d[5] for r in fr for d in r["det"] if d[5]})
+        cand = sum(1 for r in fr for d in r["det"] if not d[5])
+        out.append(f"  📝 {m['mark']} ({fr[0]['at']}~{fr[-1]['at']}, {fr[-1]['t'] - fr[0]['t']:.0f}초): 사람 수 "
+                   + ", ".join(f"{k}명 {v * 100 / len(fr):.0f}%" for k, v in sorted(cnt.items()))
+                   + f" / 보인 번호 {ids if ids else '없음'} / 후보 {cand}개")
+    return out
+
+
 def summarize(lines: list[dict]) -> str:
     frames = [r for r in lines if "det" in r]
     if not frames:
@@ -107,7 +145,8 @@ def summarize(lines: list[dict]) -> str:
             tid = d[5]
             if tid:
                 e = life.setdefault(tid, {"first": r["at"], "t0": r["t"], "n": 0, "scores": [], "box": d[1:5],
-                                          "states": Counter()})
+                                          "states": Counter(), "track": []})
+                e["track"].append((r["t"], d[1:5]))
                 e["last"], e["t1"], e["n"] = r["at"], r["t"], e["n"] + 1
                 e["scores"].append(d[0])
                 e["states"][r["states"].get(str(tid), ["?"])[0]] += 1
@@ -117,7 +156,8 @@ def summarize(lines: list[dict]) -> str:
         st = ", ".join(f"{k} {v}" for k, v in e["states"].most_common(3))
         out.append(f"  #{tid}: {e['first']}~{e['last']} ({e['t1'] - e['t0']:.0f}초, {e['n']}프레임) "
                    f"점수 {statistics.mean(e['scores']):.2f}, 처음 위치 {_where(e['box'])}, 상태 {st}")
-        if len(out) > 60:
+        out.append(f"      {_motion(e['track'])}")
+        if len(out) > 80:
             out.append("  ... (생략)")
             break
 
@@ -138,6 +178,10 @@ def summarize(lines: list[dict]) -> str:
             out.append(f"  점수 높은 예: {r['at']} 점수 {d[0]:.2f} {_where(d[1:5])}")
     real = [d[0] for r in frames for d in r["det"] if d[5]]
     out.append(f"  비교: 확정된 사람 점수 {_q(real)}")
+
+    if seg := _segments(lines):
+        out.append("\n[메모 구간별]")
+        out.extend(seg)
 
     # 메모·알람 시간순
     ev = [r for r in lines if "mark" in r or "alarm" in r]
