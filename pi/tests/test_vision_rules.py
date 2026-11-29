@@ -20,7 +20,8 @@ from pi.app.services.vision.pose_features import extract, pick_primary
 ASPECT = 640 / 480
 T0 = datetime(2026, 11, 27, 3, 0, tzinfo=timezone.utc)
 S = Settings(mock_hardware=True, supabase_url=None, supabase_service_key=None, esp32_serial_port=None,
-             esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."))
+             esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."),
+             track_confirm_frames=1)   # 규칙 시험은 바로 인정. 후보 확정은 아래 "가짜 사람" 시험에서 기본값으로
 
 # 자세별 관절 (x, y), 프레임 기준 0~1. 인덱스: 0 코, 5·6 어깨, 11·12 엉덩이, 13·14 무릎, 15·16 발목
 _PTS = {
@@ -78,10 +79,10 @@ def run_fall(frames, cfg=None):
     return states, alarms
 
 
-def make_monitor():
+def make_monitor(settings=None):
     remote = mock.MockRemote()
     sync = SyncService(Outbox(":memory:"), remote)
-    return VisionMonitor.from_settings(S, sync, clock=lambda: T0), remote
+    return VisionMonitor.from_settings(settings or S, sync, clock=lambda: T0), remote
 
 
 STAND, SIT, LIE = [pose("standing")], [pose("sitting")], [pose("lying")]
@@ -435,8 +436,8 @@ def patient(name="standing", t=1.0, frm="standing", score=0.7):
     return pose(name, t, frm=frm, dx=0.25, score=score)
 
 
-def run_mon(frames, mode="idle"):
-    mon, remote = make_monitor()
+def run_mon(frames, mode="idle", settings=None):
+    mon, remote = make_monitor(settings)
     poses = [mon.update(people, now, mode, True) for now, people in frames]
     return mon, [op.payload for op in remote.executed], poses
 
@@ -499,6 +500,66 @@ def test_sleep_mode_applies_to_new_person_and_clears_on_wake():
     for now2, people in timeline((2, lambda t: [pose("standing", t, frm="lying")]), (3, STAND)):
         mon.update(people, now + 0.1 + now2, "idle", True)
     assert mon.sleep_mode is None
+
+
+# ── 가짜 사람 거르기 (후보 확정) ──
+S_CONF = Settings(mock_hardware=True, supabase_url=None, supabase_service_key=None, esp32_serial_port=None,
+                  esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."))
+N_CONF = S_CONF.track_confirm_frames
+
+
+def ghost():
+    """바닥 물건이 사람으로 잡힘: 화면 오른쪽 아래, 누운 모양."""
+    return pose("lying", dx=0.3, dy=0.05, score=0.55)
+
+
+def test_default_confirm_frames_above_one():
+    assert N_CONF > 1
+
+
+def test_flickering_ghost_never_gets_id():
+    """가짜가 N-1 프레임 보였다 사라지기를 반복 → 번호도 안 생기고 보이는 사람은 1명 그대로."""
+    tr = PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT, N_CONF)
+    ids, counts = set(), set()
+    for k, (now, _) in enumerate(timeline((30, [None]))):
+        people = [pose("standing", dx=-0.3)] + ([ghost()] if k % N_CONF < N_CONF - 1 else [])
+        vis, _ = tr.update(people, now)
+        ids |= {t.track_id for t in vis}
+        counts.add(len(vis))
+    assert ids == {1} and counts <= {0, 1}
+
+
+def test_steady_person_confirmed_after_n_frames():
+    tr = PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT, N_CONF)
+    seen = [len(tr.update(STAND, k * 0.1)[0]) for k in range(N_CONF + 2)]
+    assert seen == [0] * (N_CONF - 1) + [1] * 3
+
+
+def test_ghost_does_not_break_single_person_fast_fall():
+    """가짜 후보가 있어도 한 명뿐인 집의 빠른 낙상은 같은 번호로 이어져 알람 1번."""
+    def with_ghost(src):
+        return lambda t: (src(t) if callable(src) else src) + [ghost()][: int(t * 10) % 2]
+    frames = timeline((SETTLE, with_ghost(STAND)), (0.5, with_ghost(lambda t: [pose("lying", t)])),
+                      (6, with_ghost(LIE)))
+    mon, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [p["p_detail"]["path"] for p in sent] == ["descent"]
+    assert sent[0]["p_detail"]["people"] == 1 and sent[0]["p_detail"]["track"] == 1
+
+
+def test_ghost_does_not_pause_no_motion():
+    """잠깐씩 잡히는 가짜 때문에 "2명"이 되어 F7이 멈추면 안 됨."""
+    n = S_CONF.no_motion_minutes_sitting * 60 + 60
+    frames = [(now, [pose("sitting", dx=0.25)] + ([ghost()] if k % 3 == 0 else []))
+              for k, (now, _) in enumerate(timeline((n, [None]), fps=2))]
+    _, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [p["p_source"] for p in sent] == ["no_motion"]
+
+
+def test_patient_falls_while_carer_stands_with_default_confirm():
+    frames = timeline((2, [carer(), patient()]), (0.5, lambda t: [carer(), patient("lying", t)]),
+                      (6, [carer(), patient("lying")]))
+    _, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [p["p_source"] for p in sent] == ["camera"]
 
 
 # ── 잠자리 마커 ──
