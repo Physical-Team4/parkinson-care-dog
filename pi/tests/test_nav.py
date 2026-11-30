@@ -47,7 +47,11 @@ def test_other_ids_ignored_and_lost_after_timeout():
     assert a.step([mk(mid=7)], 0.0).action == "hold"                       # 아직 못 봄 → 찾는 중
     assert a.step([mk()], 1.0).action == "move"
     assert a.step([], 2.0).action == "hold"                                # 잠깐 놓침 → 멈춰서 기다림
-    assert a.step([], 2.6).action == "lost"
+    assert a.step([], 2.6).action == "hold"                                # 시작 find_s 안: 앉았다 일어나는 중일 수 있어 기다림
+    t = CFG.find_s + 5
+    assert a.step([mk()], t).action == "move"
+    assert a.step([], t + 1.0).action == "hold"
+    assert a.step([], t + 1.6).action == "lost"                            # 시작 뒤에는 lost_s(1.5초)
 
 
 

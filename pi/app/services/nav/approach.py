@@ -71,7 +71,9 @@ class MarkerApproach:
                 if now - self._start <= cfg.find_s:
                     return NavStep("hold", info={"searching_s": round(now - self._start, 1)})
                 return NavStep("lost", info={"seen": False})
-            if now - self._last_seen > cfg.lost_s:
+            # 시작 후 find_s 동안은 놓쳐도 기다린다: 걷기 시작할 때 MechDog가 앉았다 일어나며 카메라가
+            # 크게 흔들려 1.5초 넘게 못 볼 수 있다 (2026-11-30 실기기). 못 보는 동안은 명령이 없어 ESP32가 ttl로 선다.
+            if now - self._last_seen > cfg.lost_s and now - self._start > cfg.find_s:
                 return NavStep("lost", info={"seen": True})
             return NavStep("hold", info={"missing_s": round(now - self._last_seen, 2)})
         self._last_seen = now
