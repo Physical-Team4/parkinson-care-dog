@@ -29,9 +29,13 @@
 | `laser` | `on` (bool) | 레이저 강제 켜기/끄기 (기본은 박자 연동) | C |
 | `settings` | `med_times` (["HH:MM", ...] 0~8개), `bpm`, `follow_limit_cm`, `now` ("HH:MM:SS", Pi 현지 시각) | 대시보드 설정 전달. 부팅·변경 시. **모든 필드 선택** — 있는 것만 반영. `med_times: []`이면 복약 알림 없음. `now`는 ESP32 시계 맞추기용(ESP32에는 시계가 없음) → 부팅 때 + **10분마다** `{"t":"settings","now":...}`만 보내도 됨 (2026-11-27 추가). Pi 구현 `pi/app/services/settings_sync.py`: ESP32 status가 끊겼다 다시 오면(로봇 재부팅) 바로 전체 재전송, 대시보드 설정은 20초마다 확인해 바뀌면 전송, 인터넷이 끊겨도 시계는 보냄 | D |
 | `med_ack` | `due` ("HH:MM") | 음성으로 복약 확인됨. 또 Pi가 이미 확인을 받은 복약을 로봇이 다시 알리면(로봇 재부팅) Pi가 보내 바로 끝냄 | D |
-| `sound` | `track` (int, 1 이상) | MP3 재생. F4 발성 훈련 안내에 사용 (D-016). ESP32 구현됨 (2026-11-30, `controllers/serial_cmd.py` `play_sound`): 보행 중이면 `ack ok:false err:"busy"`(박자음 보호), 트랙이 정수가 아니면 `"bad track"`, MP3 모듈 없으면 `"no mp3"`. `ack ok`는 재생 명령을 보냈다는 뜻 (재생 끝은 알 수 없음). Pi 형식 `sm.sound(track, id)` | D |
+| `sound` | `track` (int) | MP3 재생 | D |
 | `pi_low` | `pct` (int) | Pi 배터리 20% 미만 (값은 `pi/app/config.py`). 한 번만 보내고, 회복·충전 후 다시 내려가면 또 보냄. ESP32는 "충전해 주세요" 소리 1번 (`MP3_TRACK_PI_LOW`, None이면 내장 부저) | B·D |
 | `shutdown` | `reason` (`"battery"` / `"power_loss"`) | Pi가 곧 안전 종료. ESP32는 종료 소리 1번 (`MP3_TRACK_SHUTDOWN`, None이면 부저) + **받는 즉시 Pi 무응답으로 처리** → 이후 `touch_sos`·`med_missed`는 현장 경보 (D-001). 꺼지는 중에 `hb`가 더 와도 무응답 유지, `hb`가 5초 넘게 끊겼다가 다시 오면(재부팅) 정상 | B·D |
+
+- `sound` 처리 (2026-11-30, D): ESP32 `controllers/serial_cmd.py` `play_sound` 구현, F4 발성 훈련 안내에 사용 (D-016). `track`은 1 이상 정수.
+  보행 중이면 `ack ok:false err:"busy"`(박자음 보호), 정수가 아니면 `"bad track"`, MP3 모듈이 없으면 `"no mp3"`.
+  `ack ok`는 재생 명령을 모듈에 보냈다는 뜻이고 재생이 끝났는지는 알 수 없다. Pi 형식 `sm.sound(track, id)`.
 
 ## ESP32 → Pi
 
