@@ -130,3 +130,26 @@ def test_serial_without_nav_refuses(monkeypatch):
     s, sent, _ = make_serial(monkeypatch, None)
     s._handle_line('{"t":"nav_move","id":1,"stride":40}')
     assert sent[-1] == {"t": "ack", "id": 1, "ok": False, "err": "unknown"}
+
+
+class FakeIn:
+    """sys.stdin 대신: 바이트를 하나씩 내준다 (buffer)."""
+
+    def __init__(self, data):
+        self.data = bytearray(data)
+
+    def read(self, n):
+        out, self.data = bytes(self.data[:n]), self.data[n:]
+        return out
+
+
+def test_poll_survives_garbage_bytes(monkeypatch):
+    """USB 연결 순간의 깨진 바이트 → 그 줄만 버리고 다음 명령은 정상 처리 (예전엔 UnicodeError로 메인 루프가 멈춤)."""
+    n, gait, *_ = make(monkeypatch)
+    s, sent, _ = make_serial(monkeypatch, n)
+    data = bytes([0x48, 0x21, 0x9F, 0xFF, 0xFE, 0x30, 0x0A]) + b'{"t":"nav_move","id":9,"stride":30,"angle":0,"ttl_ms":500}' + bytes([0x0A])
+    feed = FakeIn(data)
+    s._stdin_b = feed
+    s._poll = types.SimpleNamespace(poll=lambda t: len(feed.data) > 0)
+    s.poll()
+    assert sent[-1] == {"t": "ack", "id": 9, "ok": True} and n.active
