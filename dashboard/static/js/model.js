@@ -48,6 +48,7 @@ export const CRIT_SOURCES = ["camera", "no_motion", "touch", "voice"];
 export const MODE_LABEL = {   // docs/serial-protocol.md mode (+ 기존 대시보드 명세의 값)
   idle: "대기", walking: "보행 훈련 중", paused: "기다리는 중 (사용자가 멀어짐)", medication: "복약 알림 중",
   alarm: "경보 중", voice: "발성 훈련 안내 중", approaching: "환자에게 가는 중", charging: "충전 중",
+  navigating: "이동 중",      // 마커 보고 걷는 중 (ESP32 nav_move, docs/navigation.md)
 };
 
 const ms = iso => (iso ? Date.parse(iso) : NaN);
@@ -234,6 +235,7 @@ export function rhythmStartBlock(robot, bpm = null){
   if (s.robot_tipped) return "로봇이 넘어져 있어요. 먼저 세워 주세요";
   if (s.mode === "alarm" || s.mode === "medication") return "로봇이 경보·복약 알림 중이에요";
   if (s.mode === "voice") return "로봇이 발성 훈련 안내 중이에요";
+  if (s.mode === "navigating") return "로봇이 이동 중이에요";
   if (has(s.dog_battery_pct) && s.dog_battery_pct < 20) return "MechDog 배터리가 20% 미만이에요";
   return null;
 }

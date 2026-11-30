@@ -22,6 +22,8 @@ SOUND = "sound"
 PI_LOW = "pi_low"
 SHUTDOWN = "shutdown"
 SHUTDOWN_REASONS = ("battery", "power_loss")
+NAV_MOVE = "nav_move"       # 로봇 이동 (docs/navigation.md §6, 합의 전 시험 구현)
+NAV_STOP = "nav_stop"
 
 # ESP32 → Pi
 STATUS = "status"
@@ -100,6 +102,15 @@ def settings(now: str | None = None, med_times: list[str] | None = None, bpm: in
     """대시보드 설정 + 시계 → ESP32. 모든 필드 선택, None은 빼고 보낸다 (now만 보내면 시계 맞추기)."""
     fields = {"now": now, "med_times": med_times, "bpm": bpm, "follow_limit_cm": follow_limit_cm}
     return encode(SETTINGS, **{k: v for k, v in fields.items() if v is not None})
+
+
+def nav_move(stride: int, angle: int, ttl_ms: int, msg_id: int | None = None) -> bytes:
+    """이동: stride mm(앞+), angle °(왼쪽+), ttl_ms 안에 다시 안 보내면 ESP32가 스스로 멈춤."""
+    return encode(NAV_MOVE, msg_id, stride=int(stride), angle=int(angle), ttl_ms=int(ttl_ms))
+
+
+def nav_stop(msg_id: int | None = None) -> bytes:
+    return encode(NAV_STOP, msg_id)
 
 
 def med_ack(due: str, msg_id: int) -> bytes:

@@ -208,3 +208,9 @@ test("errorMessage: DB 오류 코드 → 쉬운 문장", () => {
   assert.match(M.errorMessage({name: "NetworkError", message: "Failed to fetch"}), /인터넷/);
   assert.ok(M.isNetworkError(new TypeError("Failed to fetch")));
 });
+
+test("navigating: 화면 이름 '이동 중', 이동 중에는 원격 보행 시작 막음", () => {
+  assert.equal(M.MODE_LABEL.navigating, "이동 중");
+  const robot = {status: {esp32_ok: true, mode: "navigating", robot_tipped: false}, online: true, delayed: false};
+  assert.match(M.rhythmStartBlock(robot), /이동 중/);
+});

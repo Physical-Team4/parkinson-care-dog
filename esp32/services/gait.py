@@ -11,6 +11,7 @@ class Gait:
     def __init__(self):
         self._dog = None
         self._speed = 0
+        self._driving = None          # 마지막 drive(보폭, 각도). 다른 동작(walk·stop) 뒤에는 None
         self._walk_at = None          # 걸음 설정 후 출발할 시각
         self._pose_at = None          # 정지 후 기본 자세로 돌아갈 시각
         try:
@@ -36,13 +37,27 @@ class Gait:
         if self._dog is None:
             return
         self._speed = speed
+        self._driving = None
         self._pose_at = None
         self._walk_at = utime.ticks_add(utime.ticks_ms(), config.GAIT_START_DELAY_MS)
+
+    def drive(self, stride, angle):
+        """로봇 이동(services/nav.py, A): 바로 move(보폭, 각도). 다음 drive·stop까지 계속 걷는다."""
+        if self._dog is None:
+            return
+        self._walk_at = None
+        self._pose_at = None
+        # 같은 값이면 다시 부르지 않는다: Pi가 0.2초마다 다시 보내는데 매번 move()를 부르면 걸음이 흔들렸다 (2026-11-30 A)
+        if self._driving == (stride, angle):
+            return
+        self._driving = (stride, angle)
+        self._dog.move(stride, angle)
 
     def stop(self):
         if self._dog is None:
             return
         self._walk_at = None
+        self._driving = None
         self._dog.move(0, 0)
         self._pose_at = utime.ticks_add(utime.ticks_ms(), config.GAIT_STOP_POSE_DELAY_MS)
 

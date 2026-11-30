@@ -89,3 +89,9 @@ GAIT_LIFT_MS = 150          # 다리가 공중에 있는 시간 (짧을수록 �
 GAIT_LIFT_HEIGHT_MM = 25    # 다리 드는 높이 (낮을수록 안정적)
 GAIT_START_DELAY_MS = 100   # 걸음 설정 후 출발까지 대기
 GAIT_STOP_POSE_DELAY_MS = 1000  # 정지 후 기본 자세로 돌아가기까지
+
+# ── 로봇 이동 nav_move·nav_stop (services/nav.py, docs/navigation.md §6, 합의 전 시험 구현, A) ──
+NAV_STRIDE_LIMIT_MM = 100   # move() 보폭 범위 (위키: -100~100 mm). 넘으면 잘라서 씀
+NAV_ANGLE_LIMIT_DEG = 30    # move() 각도 범위 (위키: -30~30°, 양수 = 왼쪽)
+NAV_TTL_MAX_MS = 1500       # ttl_ms 상한. Pi가 이 안에 다시 안 보내면 스스로 멈춤
+NAV_STOP_CM = None          # TODO(A, M0): 앞 초음파 정지 거리. 단위·범위 실측 전이라 끔 (None)

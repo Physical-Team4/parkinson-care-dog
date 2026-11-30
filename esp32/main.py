@@ -12,6 +12,7 @@ from drivers.mp3 import Mp3
 from services.gait import Gait
 from services.rhythm import Rhythm
 from services.medication import Medication
+from services.nav import Nav
 from services.tilt import Tilt
 from services.touch import Touch
 
@@ -27,9 +28,10 @@ def main():
     buzzer = Buzzer()
     medication = Medication(mp3, eyes, buzzer)
     touch = Touch(medication, mp3, eyes, buzzer)
-    serial = SerialCommands(hb, rhythm, medication, mp3, buzzer)
     battery = Battery(log)
     tilt = Tilt(log)
+    nav = Nav(gait, rhythm, hb, tilt)
+    serial = SerialCommands(hb, rhythm, medication, mp3, buzzer, nav)
 
     last_status = 0
     try:
@@ -41,6 +43,7 @@ def main():
             buzzer.tick(now)
             touch.tick(now, serial, hb)
             tilt.tick(now)
+            nav.tick(now)
             if utime.ticks_diff(now, last_status) >= config.STATUS_INTERVAL_MS:
                 serial.send_status(rhythm, laser, battery, tilt, now)
                 last_status = now
@@ -49,6 +52,7 @@ def main():
         log("crash " + repr(e))
         raise
     finally:
+        nav.stop("exit")
         laser.off()
 
 
