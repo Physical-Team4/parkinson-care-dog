@@ -13,6 +13,8 @@ from pi.app.adapters.base import PersonPose
 from pi.app.config import Settings
 from pi.app.models.outbox import Outbox
 from pi.app.services.sync import SyncService
+from dataclasses import replace as _rep
+
 from pi.app.services.vision.fall import FallConfig, FallDetector, classify
 from pi.app.services.vision.monitor import VisionMonitor
 from pi.app.services.vision.pose_features import extract, pick_primary
@@ -20,7 +22,8 @@ from pi.app.services.vision.pose_features import extract, pick_primary
 ASPECT = 640 / 480
 T0 = datetime(2026, 11, 27, 3, 0, tzinfo=timezone.utc)
 S = Settings(mock_hardware=True, supabase_url=None, supabase_service_key=None, esp32_serial_port=None,
-             esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."))
+             esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."),
+             track_confirm_s=0.0)   # 규칙 시험은 바로 인정. 후보 확정은 아래 "가짜 사람" 시험에서 기본값으로
 
 # 자세별 관절 (x, y), 프레임 기준 0~1. 인덱스: 0 코, 5·6 어깨, 11·12 엉덩이, 13·14 무릎, 15·16 발목
 _PTS = {
@@ -35,6 +38,15 @@ _PTS = {
     # 소파에 누움: 엉덩이가 앉았을 때(sitting) 높이 그대로
     "sofa_lying": ({0: (.20, .66), 5: (.30, .69), 6: (.30, .71), 11: (.55, .69), 12: (.55, .71),
                     13: (.72, .69), 14: (.72, .71), 15: (.88, .69), 16: (.88, .71)}, (.15, .62, .92, .76)),
+    # 카메라와 일직선으로 누움 (낮은 카메라): 몸이 납작하게 보임. away = 머리가 먼 쪽 (어깨가 엉덩이보다 조금 위)
+    "axial_away": ({0: (.50, .855), 5: (.46, .865), 6: (.54, .865), 11: (.47, .88), 12: (.53, .88),
+                    13: (.47, .90), 14: (.53, .90), 15: (.47, .93), 16: (.53, .93)}, (.40, .84, .60, .95)),
+    # toward = 머리가 카메라 쪽 (어깨가 엉덩이보다 아래 = 뒤집혀 보임)
+    "axial_toward": ({0: (.50, .95), 5: (.45, .92), 6: (.55, .92), 11: (.47, .88), 12: (.53, .88),
+                      13: (.48, .865), 14: (.52, .865), 15: (.49, .855), 16: (.51, .855)}, (.40, .84, .60, .96)),
+    # 멀리 걸어감: 작아지고 엉덩이가 화면에서 조금 내려감 (bbox는 세로로 김)
+    "far_standing": ({0: (.50, .62), 5: (.49, .655), 6: (.51, .655), 11: (.49, .75), 12: (.51, .75),
+                      13: (.49, .82), 14: (.51, .82), 15: (.49, .88), 16: (.51, .88)}, (.47, .60, .53, .89)),
 }
 
 
@@ -78,10 +90,10 @@ def run_fall(frames, cfg=None):
     return states, alarms
 
 
-def make_monitor():
+def make_monitor(settings=None):
     remote = mock.MockRemote()
     sync = SyncService(Outbox(":memory:"), remote)
-    return VisionMonitor.from_settings(S, sync, clock=lambda: T0), remote
+    return VisionMonitor.from_settings(settings or S, sync, clock=lambda: T0), remote
 
 
 STAND, SIT, LIE = [pose("standing")], [pose("sitting")], [pose("lying")]
@@ -261,6 +273,94 @@ def test_floor_sit_then_lie_down_no_alarm():
     assert alarms == []
 
 
+# ── 카메라와 일직선으로 누움 (집 시험 2026-11-29: 카메라 쪽·반대쪽 넘어짐 2/2 놓침) ──
+def test_axial_poses_look_upright_to_angle_rule():
+    """일직선 누움은 몸통 각도만 보면 누움이 아님 (예전에 놓친 이유)."""
+    cfg = FallConfig.from_settings(S)
+    for name in ("axial_away", "axial_toward"):
+        f = feats(pose(name))
+        assert classify(f, cfg) != "lying" and f.bbox_aspect >= 1.0
+    assert feats(pose("axial_toward")).torso_inverted and not feats(pose("standing")).torso_inverted
+
+
+@pytest.mark.parametrize("name", ["axial_away", "axial_toward"])
+def test_slow_fall_along_camera_axis_alarms(name):
+    _, alarms = run_fall(timeline((SETTLE, STAND), (3, lambda t: [pose(name, t)]), (10, [pose(name)])))
+    [(_, a)] = alarms
+    assert a.path in ("slow_fall", "descent") and a.detail["axial"] is True
+
+
+@pytest.mark.parametrize("name", ["axial_away", "axial_toward"])
+def test_fast_fall_along_camera_axis_alarms(name):
+    _, alarms = run_fall(timeline((SETTLE, STAND), (0.5, lambda t: [pose(name, t)]), (8, [pose(name)])))
+    assert [a.path for _, a in alarms] == ["descent"]
+
+
+def test_walking_away_is_not_axial_lying():
+    """멀리 걸어가 작아지고 엉덩이가 내려가 보여도 bbox가 세로로 길면 누움 아님."""
+    f, r = feats(pose("far_standing")), feats(pose("standing"))
+    assert (f.hip_y - r.hip_y) / r.torso_len >= S.slow_fall_hip_drop_ratio      # 엉덩이는 "내려간" 것처럼 보임
+    states, alarms = run_fall(timeline((SETTLE, STAND), (3, lambda t: [pose("far_standing", t)]),
+                                       (S.fall_lying_only_s + 10, [pose("far_standing")])))
+    assert alarms == [] and "lying" not in states
+
+
+def test_floor_sit_then_axial_lie_no_alarm():
+    """바닥에 앉았다가(기준) 카메라와 일직선으로 눕기 → 엉덩이 높이 그대로 → 일직선 판정 안 함, 알람 없음."""
+    _, alarms = run_fall(timeline((SETTLE, [pose("floor_sit")]), (3, lambda t: [pose("axial_away", t, frm="floor_sit")]),
+                                  (S.fall_lying_only_s + 10, [pose("axial_away")])))
+    assert alarms == []
+
+
+def test_axial_rule_can_be_disabled():
+    _, alarms = run_fall(timeline((SETTLE, STAND), (3, lambda t: [pose("axial_away", t)]), (10, [pose("axial_away")])),
+                         cfg=_rep(FallConfig.from_settings(S), axial_torso_ratio=None))
+    assert alarms == []
+
+
+# ── 짧은 기준 (화면에 막 들어와 settle_s를 못 채움, 집 시험 2026-11-29) ──
+FSIT = [pose("floor_sit")]
+SHORT = S.fall_short_ref_min_s + 1          # 짧은 기준이 생기는 시간 (settle_s보다 짧음)
+assert SHORT < S.fall_settle_s
+
+
+def test_appear_floor_sit_then_flop_down_no_alarm():
+    """화면에 들어와 바닥에 2초 앉았다가 빠르게 눕기 → 엉덩이 높이 그대로 → 알람 없음, 쉬는 중 (lying_only도 안 남)."""
+    det = FallDetector(FallConfig.from_settings(S))
+    alarms, states = [], []
+    for now, people in timeline((SHORT, FSIT), (0.5, lambda t: [pose("lying", t, frm="floor_sit")]),
+                                (S.fall_lying_only_s + 30, LIE)):
+        u = det.update(feats(people[0]), now)
+        states.append(u.state)
+        if u.alarm:
+            alarms.append(u.alarm)
+    assert alarms == [] and det.resting and states[-1] == "lying"
+
+
+def test_appear_standing_then_fast_fall_alarms_with_short_ref():
+    _, alarms = run_fall(timeline((SHORT, STAND), (0.5, lambda t: [pose("lying", t)]), (8, LIE)))
+    [(_, a)] = alarms
+    assert a.path == "descent" and a.detail["ref"] == "short" and a.detail["hip_drop"] >= S.slow_fall_hip_drop_ratio
+
+
+def test_appear_standing_then_slow_collapse_alarms_with_short_ref():
+    _, alarms = run_fall(timeline((SHORT, STAND), (3, lambda t: [pose("lying", t)]), (10, LIE)))
+    assert [(a.path, a.detail.get("ref")) for _, a in alarms] == [("slow_fall", "short")]
+
+
+def test_too_brief_upright_gives_no_short_ref():
+    """앉은 모습을 short_ref_min_s보다 짧게 봄 → 기준 없음 → 예전처럼 빠른 하강은 알람 (안전한 쪽)."""
+    _, alarms = run_fall(timeline((S.fall_short_ref_min_s / 2, FSIT),
+                                  (0.5, lambda t: [pose("lying", t, frm="floor_sit")]), (8, LIE)))
+    assert [a.path for _, a in alarms] == ["descent"]
+
+
+def test_short_ref_not_carried_over_unseen_gap():
+    """바닥에 앉은 모습 → 오래 놓침 → 누운 채 발견: 짧은 기준을 쓰지 않음 → lying_only."""
+    _, alarms = run_fall(timeline((SHORT, FSIT), (S.vision_lost_tolerance_s + 2, []), (S.fall_lying_only_s + 2, LIE)))
+    assert [a.path for _, a in alarms] == ["lying_only"]
+
+
 def test_brief_crouch_during_slow_fall_does_not_reset_reference():
     """천천히 무너지다 2초 웅크림(앉음으로 분류) → settle 못 채움 → 기준은 서 있던 자세 그대로."""
     crouch = [pose("sitting", 0.6, frm="standing")]
@@ -435,8 +535,8 @@ def patient(name="standing", t=1.0, frm="standing", score=0.7):
     return pose(name, t, frm=frm, dx=0.25, score=score)
 
 
-def run_mon(frames, mode="idle"):
-    mon, remote = make_monitor()
+def run_mon(frames, mode="idle", settings=None):
+    mon, remote = make_monitor(settings)
     poses = [mon.update(people, now, mode, True) for now, people in frames]
     return mon, [op.payload for op in remote.executed], poses
 
@@ -499,6 +599,122 @@ def test_sleep_mode_applies_to_new_person_and_clears_on_wake():
     for now2, people in timeline((2, lambda t: [pose("standing", t, frm="lying")]), (3, STAND)):
         mon.update(people, now + 0.1 + now2, "idle", True)
     assert mon.sleep_mode is None
+
+
+# ── 가짜 사람 거르기 (후보 확정) ──
+S_CONF = Settings(mock_hardware=True, supabase_url=None, supabase_service_key=None, esp32_serial_port=None,
+                  esp32_serial_baud=115200, queue_path=Path(":memory:"), log_dir=Path("."), model_dir=Path("."))
+C_S = S_CONF.track_confirm_s
+
+
+def ghost():
+    """바닥 물건이 사람으로 잡힘: 화면 오른쪽 아래, 누운 모양."""
+    return pose("lying", dx=0.3, dy=0.05, score=0.55)
+
+
+def tracker(confirm_s=None):
+    return PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT,
+                         C_S if confirm_s is None else confirm_s, S_CONF.track_fallback_max_area_ratio)
+
+
+def test_default_confirm_time_positive():
+    assert C_S > 0
+
+
+def test_flickering_ghost_never_gets_id():
+    """가짜가 확정 시간보다 짧게 보였다 사라지기를 반복 → 번호도 안 생기고 보이는 사람은 1명 그대로."""
+    tr = tracker()
+    vis_n = int(round(C_S * 10))              # 10fps에서 (vis_n-1)*0.1초 < C_S 동안 보임
+    ids, counts = set(), set()
+    for k, (now, _) in enumerate(timeline((30, [None]))):
+        people = [pose("standing", dx=-0.3)] + ([ghost()] if k % (vis_n + 1) < vis_n else [])
+        vis, _ = tr.update(people, now)
+        ids |= {t.track_id for t in vis}
+        counts.add(len(vis))
+    assert ids == {1} and counts <= {0, 1}
+
+
+def test_steady_person_confirmed_after_confirm_time():
+    tr = tracker()
+    seen = [(round(now, 2), len(tr.update(STAND, now)[0])) for now, _ in timeline((C_S + 0.3, [None]))]
+    assert all(n == (1 if t >= C_S - 1e-6 else 0) for t, n in seen)
+
+
+def test_confirm_is_time_based_at_30fps():
+    """집 시험(30fps) #3: 0.3초(9프레임)짜리 가짜 → 프레임 수로는 통과했지만 시간 기준으로는 안 됨."""
+    tr = tracker()
+    ids = set()
+    for now, people in timeline((0.3, [pose("standing", dx=-0.3), ghost()]), (2, [pose("standing", dx=-0.3)]), fps=30):
+        ids |= {t.track_id for t in tr.update(people, now)[0]}
+    assert ids == {1}
+
+
+def test_ghost_does_not_break_single_person_fast_fall():
+    """가짜 후보가 있어도 한 명뿐인 집의 빠른 낙상은 같은 번호로 이어져 알람 1번."""
+    def with_ghost(src):
+        return lambda t: (src(t) if callable(src) else src) + [ghost()][: int(t * 10) % 2]
+    frames = timeline((SETTLE, with_ghost(STAND)), (0.5, with_ghost(lambda t: [pose("lying", t)])),
+                      (6, with_ghost(LIE)))
+    mon, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [p["p_detail"]["path"] for p in sent] == ["descent"]
+    assert sent[0]["p_detail"]["people"] == 1 and sent[0]["p_detail"]["track"] == 1
+
+
+def test_ghost_does_not_pause_no_motion():
+    """잠깐씩 잡히는 가짜 때문에 "2명"이 되어 F7이 멈추면 안 됨."""
+    n = S_CONF.no_motion_minutes_sitting * 60 + 60
+    frames = [(now, [pose("sitting", dx=0.25)] + ([ghost()] if k % 3 == 0 else []))
+              for k, (now, _) in enumerate(timeline((n, [None]), fps=2))]
+    _, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [p["p_source"] for p in sent] == ["no_motion"]
+
+
+def test_patient_falls_while_carer_stands_with_default_confirm():
+    frames = timeline((2, [carer(), patient()]), (0.5, lambda t: [carer(), patient("lying", t)]),
+                      (6, [carer(), patient("lying")]))
+    _, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [p["p_source"] for p in sent] == ["camera"]
+
+
+from dataclasses import replace as _replace  # noqa: E402
+
+
+# ── 화면 끝 조각 (집 시험 2026-11-29: 왼쪽 끝 0.03x0.18 박스가 2분 넘게 "판정 불가"로 잡힘) ──
+def sliver(score=0.55):
+    k = np.zeros((17, 3), np.float32)
+    k[:, 2] = 0.1                                   # 관절이 거의 안 보임 → 판정 불가
+    k[5] = (0.01, 0.36, 0.6)
+    return PersonPose((0.0, 0.33, 0.03, 0.51), score, k)
+
+
+def test_sliver_does_not_hijack_person_entering():
+    """조각만 확정돼 있다가 사라진 순간 다른 자리에 사람이 들어옴 → 조각 번호를 가로채지 않음 (넓이가 1/25)."""
+    tr = tracker()
+    ids = []
+    for now, people in timeline((2, [sliver()]), (2, [pose("standing", dx=0.25)])):
+        ids.append({t.track_id: round(t.bbox[0], 2) for t in tr.update(people, now)[0]})
+    later = ids[-1]
+    assert 1 not in later and len(later) == 1               # 사람은 새 번호
+    # 비교: 넓이 확인을 끄면 예전처럼 가로챔
+    tr2 = PersonTracker(S.track_iou_min, S.track_center_max_ratio, S.vision_lost_tolerance_s, ASPECT, C_S, None)
+    for now, people in timeline((2, [sliver()]), (2, [pose("standing", dx=0.25)])):
+        vis, _ = tr2.update(people, now)
+    assert [t.track_id for t in vis] == [1]
+
+
+def test_sliver_not_counted_as_second_person():
+    """앉아서 안 움직이는 사람 + 화면 끝 조각 → 조각은 사람 수에 안 들어가 F7 알람이 정상으로 남."""
+    n = S_CONF.no_motion_minutes_sitting * 60 + 60
+    _, sent, _ = run_mon(timeline((n, [pose("sitting", dx=0.25), sliver()]), fps=1),
+                         settings=_replace(S_CONF, track_confirm_s=0.0))
+    assert [p["p_source"] for p in sent] == ["no_motion"]
+
+
+def test_fall_with_sliver_reports_one_person():
+    frames = timeline((SETTLE, [pose("standing"), sliver()]), (0.5, lambda t: [pose("lying", t), sliver()]),
+                      (6, [pose("lying"), sliver()]))
+    _, sent, _ = run_mon(frames, settings=S_CONF)
+    assert [(p["p_source"], p["p_detail"]["people"]) for p in sent] == [("camera", 1)]
 
 
 # ── 잠자리 마커 ──

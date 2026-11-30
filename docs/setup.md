@@ -126,7 +126,7 @@ bash pi/scripts/download_models.sh --probe                 # 버전별 yolov8s_p
 MZ_VERSION=v2.xx.0 bash pi/scripts/download_models.sh      # ✅ 나온 가장 높은 버전으로 yolov8s_pose, yolov8m_pose 받기
 ```
 - 받은 파일마다 `parse-hef`로 열리는지·대상이 HAILO8L인지 확인하고, 출처 URL·sha256을 `SOURCES.txt`에 남긴다.
-- `.env`에 `POSE_HEF=hailo8l/yolov8s_pose.hef` (모델 선택 전에는 비워 둠 → 비전 끔).
+- `.env`에 `POSE_HEF=hailo8l/yolov8m_pose.hef` (모델 선택 전에는 비워 둠 → 비전 끔). s는 걸린 옷을 사람으로 자주 잡음 → m 권장 ([D-013](decisions.md)).
 - 결과 (2026-11-26, A, HailoRT 4.23.0): `--probe`에서 **v2.12.0 ~ v2.20.0 모두** yolov8s_pose가 열리고 대상 HAILO8L.
   가장 높은 **v2.20.0** 사용.
   - yolov8s_pose.hef sha256 `bff48661fd1b5085f256bcdcb5b460938f3f24a7421f189cfbbd74b74065d0d7`
@@ -160,6 +160,15 @@ ssh -L 8765:127.0.0.1:8765 <user>@<pi 주소>
 - `--markers`: 로봇 이동 마커(ArUco)를 보라색 테두리·번호로 표시하고 패널에 한 변(px)·가로 위치·인식 시간(ms)을 보여준다.
   `.env`에 `MARKER_SIZE_CM`·`CAMERA_FOCAL_PX`가 있으면 거리·방향도 나온다 ([navigation.md](navigation.md) §11).
   `SLEEP_MARKER_IDS`·`SLEEP_HOURS`가 있으면 같은 마커로 잠자리 판단도 하고, 사람 이름표에 "잠자리"가 붙는다.
+- `--markers-only`: AI HAT+(Hailo)가 없는 Pi용. 포즈 추론·F6·F7 판정 없이 카메라 + 마커만 표시한다 (`--hef` 불필요, 같이 쓰면 오류).
+  `python -m pi.scripts.pose_viewer --markers-only --video`. 눈으로 확인하는 용도이고, 인식률·초점거리 같은 수치는 `marker_test.py`로 잰다.
+  화면을 보면서 재려면 `--marker-cm 12 --at-cm 100 --target-id 1 --note "정면"`을 붙이고 터미널에서 Enter
+  (3초 준비 → 기본 10초, `150 형광등 30도`처럼 거리·메모를 바꿔 반복). 결과는 marker_test.py와 같은 계산이고 "스트리밍 병행"으로 표시된다.
+- `--log`: 판정 기록을 `logs/vision-날짜-시각.jsonl`에 남긴다 (프레임마다 검출 점수·박스·사람 번호·상태, 알람).
+  **영상·사진·키포인트는 기록하지 않는다.** `logs/`는 커밋 금지(.gitignore). 뷰어 터미널에 메모를 치고 Enter
+  (`v3 바닥 눕기 시작`) → 기록에 표시된다. 끝낸 뒤 `python -m pi.scripts.vision_log`(가장 최근 기록 요약)를 실행해
+  출력만 공유하면 된다: 생긴 번호 수·사람별 시간·움직임(박스 중심 최대 이동·1초 이동·높이 변화, 키 대비)·사람 수 변화·
+  후보(가짜 가능) 검출 점수와 위치·메모 구간별 사람 수·메모와 알람 시간순.
 
 ### 2-4. ESP32 시리얼 포트 고정 (TODO)
 `/dev/ttyUSB0` 번호가 바뀔 수 있으니 udev 규칙으로 `/dev/pd-dog-esp32` 고정 예정.
@@ -268,6 +277,19 @@ with sd.InputStream(device=dev, channels=1, samplerate=sr, blocksize=sr // 4, ca
     time.sleep(20)
 EOF
 ```
+
+**앱 마이크 설정 (`.env`, `pi/app/adapters/microphone.py`)**
+- `MIC_DEVICE`: 장치 이름 일부(예: `AB13X`) 또는 번호. 카드 번호는 바뀔 수 있어 이름을 권장. 비우면 마이크 끔 (경고).
+- `MIC_SAMPLE_RATE`: 비우면 장치 기본값 (AB13X 48000). 음성 인식용 신호는 항상 16kHz로 변환한다 (44.1kHz 장치도 가능).
+- `MIC_GAIN`: 음성 인식 경로 임시 증폭. 비우면 1.0(끔). **F4 측정용 원본에는 적용하지 않는다.**
+  장비마다 다르므로 각자 `.env`에만 둔다 (D-014 제안, PR #52에서 검토 중). B의 기존 AB13X는 임시로 5배를 쓰고, 새 마이크를 받으면 다시 정한다.
+
+확인 스크립트 (음성 저장 없음, `pi.main`·Supabase·시리얼 안 씀):
+```bash
+python -m pi.scripts.voice_check --list                     # 입력 장치 목록
+python -m pi.scripts.voice_check --device AB13X --gain 5    # 20초 동안 원본/증폭 후 dBFS, 클리핑 비율, 버퍼 초과·overflow
+```
+`--device`·`--gain`은 그 실행에만 쓰고 `.env`는 바꾸지 않는다. 끝나면 변환 비율(기대 1/3 = 48k→16k), 클리핑, 누락 샘플 요약을 출력한다.
 
 ## 3. Supabase (D가 1회)
 1. Supabase에서 프로젝트 생성 (리전: 서울 `ap-northeast-2` 권장).
