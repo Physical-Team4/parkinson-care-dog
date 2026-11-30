@@ -99,6 +99,14 @@ class Settings:
     mic_reconnect_interval_s: float = 2.0   # 장치 없음·끊김 → 이 간격으로 다시 열기
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
+    # ── F4 발성 훈련 (services/voice/f4_session.py, docs/features.md "F4 측정 기준") ──
+    # 목표 시간·시도 수는 MVP 임시값이며 의료적 합격 기준이 아니다 (조사: LSVT LOUD는 고정 초·dB 기준 없음).
+    f4_target_duration_s: float = 5.0       # 시간 목표: 이만큼 이어 내면 "시간 목표 달성"
+    f4_trials_per_session: int = 3          # 세션당 시도 안내 횟수 (MPT 측정 관행 3회)
+    # 발성 감지 임계값 (세션 시작 때 잰 바닥 잡음 기준, dB). 마이크·장비마다 다름 → 각자 .env
+    f4_onset_margin_db: float = 10.0        # 바닥 잡음 + 이 값 이상이 이어지면 발성 시작
+    f4_offset_margin_db: float = 6.0        # 바닥 잡음 + 이 값 아래가 이어지면 발성 끝 (시작보다 낮게: 깜빡임 방지)
+
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
     # pose 모델 .hef 경로 (.env POSE_HEF, 상대 경로면 model_dir 기준. 예: hailo8l/yolov8s_pose.hef).
     # 모델은 벤치마크 후 선택(D-010) → 미정이면 None, 비전 기능 끔 (경고).
@@ -246,6 +254,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
         mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),
         mic_gain=_float(env.get("MIC_GAIN"), 1.0),
+        f4_target_duration_s=_float(env.get("F4_TARGET_DURATION_S"), 5.0),
+        f4_trials_per_session=_int(env.get("F4_TRIALS_PER_SESSION"), 3),
+        f4_onset_margin_db=_float(env.get("F4_ONSET_MARGIN_DB"), 10.0),
+        f4_offset_margin_db=_float(env.get("F4_OFFSET_MARGIN_DB"), 6.0),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
     )
