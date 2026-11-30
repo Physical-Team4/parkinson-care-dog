@@ -219,6 +219,10 @@ class Settings:
     nav_explore_walk_s: float = 8.0     # 둘러봐도 없으면 앞으로 걷는 시간 (보폭 40 ≈ 6cm/s → 약 50cm). 0이면 걷지 않음
     nav_explore_avoid_s: float = 10.0   # 걷다가 앞 25cm 장애물이면 제자리 회전 시간 (≈ 90°) 후 다시 걷기
     nav_explore_s: float = 180.0        # 찾기 전체 시간 제한 (3분). 못 찾으면 멈춤
+    # 막혔을 때 (2026-12-01 실기기: 벽에 붙어 제자리 회전하다 부딪힘, 마커로 가다 막히면 40초 넘게 제자리)
+    nav_back_s: float = 2.0             # 앞 25cm 장애물이면 먼저 뒤로 걷기 (보폭 40 ≈ 12cm). 뒤에는 센서 없음
+    nav_detour_s: float = 4.0           # 마커로 가다 막히면: 뒤로 → 약 90° 돌기 → 이만큼 앞으로 (≈ 24cm) → 다시 마커 쪽
+    nav_clear_cm: float | None = 30.0   # 둘러보기(제자리 회전) 전 앞이 이보다 가까우면 먼저 뒤로
     nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 

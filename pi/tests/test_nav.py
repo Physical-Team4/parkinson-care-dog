@@ -224,33 +224,50 @@ def test_search_turns_in_place_until_found_then_approaches():
 def test_explore_scan_walk_avoid_cycle():
     import dataclasses
     cfg = dataclasses.replace(CFG, search_turn_deg=30, search_s=40, explore_walk_s=8, explore_avoid_s=10,
-                              explore_s=180)
+                              explore_s=180, back_s=2, clear_cm=30)
     a = MarkerApproach(cfg, 1)
     a.step([], 0.0)
     s = a.step([], 2.0)
     assert s.info["search"] == "scan" and (s.stride, s.angle) == (0, 30)        # 둘러보기
-    # 둘러보는 동안 앞 거리: 대부분 벽(40cm), 둘러보기 30초째(약 270°)만 트임(200cm) — 한 번만 튄 값(10초째)은 무시
+    # 둘러보는 동안 앞 거리: 대부분 벽(40cm), 29~31초째만 트임(52 ≈ 초음파 한계), 6553.5(측정 실패)는 버림
     for k in range(1, 40):
-        cm = 200.0 if 29 <= k <= 31 else (300.0 if k == 10 else 40.0)
+        cm = 52.0 if 29 <= k <= 31 else (6553.5 if k == 10 else 40.0)
         a.on_ack(cm, 2.0 + k)
     s = a.step([], 43.0)
-    # 트인 쪽은 29~31초째(첫 값 29초) → 반 바퀴(20초)보다 멀어 반대로 11초 돌아감
-    assert s.info["search"] == "face" and (s.stride, s.angle) == (0, -30)
-    assert a.step([], 53.5).info["search"] == "face"
-    s = a.step([], 54.5)
+    # 트인 구간 29~31초의 가운데 30초 → 반 바퀴(20초)보다 멀어 반대로 10초 돌아감
+    assert s.info["search"] == "face" and (s.stride, s.angle) == (0, -30) and s.info["open_at_s"] == 30
+    assert a.step([], 52.5).info["search"] == "face"
+    s = a.step([], 53.5)
     assert s.info["search"] == "walk" and (s.stride, s.angle) == (CFG.stride_mm, 0)   # 트인 쪽으로 걷기
     a.on_reject("obstacle", 55.0)
     s = a.step([], 55.2)
-    assert s.info["search"] == "avoid" and s.stride == 0                      # 장애물 → 돌기
+    assert s.info["maneuver"] == "back" and s.stride == -CFG.stride_mm          # 장애물 → 먼저 뒤로
+    s = a.step([], 57.5)
+    assert s.info["maneuver"] == "avoid" and s.stride == 0                      # 그다음 돌기
     first = s.angle
-    assert a.step([], 65.5).info["search"] == "walk"                           # 10초 돈 뒤 다시 걷기
-    a.on_reject("obstacle", 66.0)
-    assert a.step([], 66.2).angle == -first                                    # 다음 장애물은 반대쪽으로
-    assert a.step([], 76.5).info["search"] == "walk"
-    assert a.step([], 85.0).info["search"] == "scan"                           # 8초 걸은 뒤 다시 둘러보기
-    assert a.step([mk(cx=0.5)], 90.0).info.get("search") is None              # 찾으면 다가가기
-    a.step([], 92.0)
-    assert a.step([], 92.0 + 181).action == "lost"                             # 다시 찾기 3분 초과
+    assert a.step([], 68.0).info["search"] == "walk"                            # 10초 돈 뒤 다시 걷기
+    a.on_reject("obstacle", 69.0)
+    a.step([], 69.2)
+    assert a.step([], 71.5).angle == -first                                     # 다음 장애물은 반대쪽으로
+    assert a.step([], 82.0).info["search"] == "walk"
+    a.on_ack(20.0, 89.0)                                                        # 벽 가까이에서 걷기 끝
+    s = a.step([], 90.5)
+    assert s.info.get("maneuver") == "back"                                     # 둘러보기 전에 먼저 뒤로
+    a.on_ack(45.0, 92.0)
+    assert a.step([], 93.0).info["search"] == "scan"
+    assert a.step([mk(cx=0.5)], 95.0).info.get("search") is None              # 찾으면 다가가기
+    a.step([], 97.0)
+    assert a.step([], 97.0 + 181).action == "lost"                             # 다시 찾기 3분 초과
+
+
+def test_blocked_while_approaching_marker_detours():
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4)
+    a = MarkerApproach(cfg, 1)
+    assert a.step([mk(cx=0.5, side=120)], 0.0).stride == CFG.stride_mm
+    a.on_reject("obstacle", 0.1)
+    names = [a.step([mk(cx=0.5, side=120)], t).info.get("maneuver") for t in (0.2, 3.0, 13.5, 17.6)]
+    assert names == ["back", "avoid", "detour", None]                          # 뒤로 → 돌기 → 돌아가기 → 다시 마커로
 
 
 def test_explore_without_distance_picks_random_direction():

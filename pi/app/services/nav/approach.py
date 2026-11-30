@@ -36,6 +36,11 @@ class ApproachConfig:
     explore_walk_s: float = 0.0     # 둘러봐도 없으면 이만큼 앞으로 걷고 다시 둘러보기. 0이면 둘러보기 한 번 뒤 놓침
     explore_avoid_s: float = 10.0   # 걷다가 앞 장애물(ESP32 "obstacle")이면 이만큼 제자리 회전 후 다시 걷기 (≈ 90°)
     open_cap_cm: float = 150.0      # 가장 트인 쪽 고를 때 이보다 먼 값은 같게 봄 (M0: 150cm 이상은 들쭉날쭉)
+    open_tol_cm: float = 5.0        # 가장 먼 값에서 이만큼 안이면 "트임"으로 보고, 트인 구간이 가장 넓은 곳의 가운데로
+    bad_cm: float = 1000.0          # 이보다 큰 front_cm은 측정 실패로 버림 (실기기 6553.5 = 65535/10)
+    back_s: float = 0.0             # 앞이 막히면(obstacle) 먼저 이만큼 뒤로 걷기. 0이면 안 함
+    detour_s: float = 0.0           # 마커로 가다 막혔을 때: 뒤로 → 돌기 → 이만큼 앞으로 (돌아가기). 0이면 안 함
+    clear_cm: float | None = None   # 제자리 둘러보기 전 앞이 이보다 가까우면 먼저 뒤로 (벽에 붙어 돌다 부딪힘 방지)
     explore_s: float = 180.0       # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
@@ -48,7 +53,8 @@ class ApproachConfig:
                   focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s,
                   search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s,
                   explore_walk_s=s.nav_explore_walk_s, explore_avoid_s=s.nav_explore_avoid_s,
-                  explore_s=s.nav_explore_s)
+                  explore_s=s.nav_explore_s, back_s=s.nav_back_s, detour_s=s.nav_detour_s,
+                  clear_cm=s.nav_clear_cm)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -81,35 +87,83 @@ class MarkerApproach:
         self._face_info: dict = {}                  # 트인 쪽을 어떻게 골랐는지 (화면 진단용)
         self._avoid_flip = 1                       # 장애물 피할 때 좌우를 번갈아 (같은 패턴 반복 방지)
         self._rng = random.Random(rng_seed)
+        # 짧은 동작 순서 (뒤로·돌기·돌아가기). 찾기 단계·마커 다가가기보다 먼저 실행 (실기기 2026-12-01: 벽에 붙어
+        # 제자리 회전하다 부딪힘, 마커로 가다 막히면 40초 넘게 제자리)
+        self._man: list[tuple[str, int, int, float]] | None = None   # (이름, 보폭, 각도, 초)
+        self._man_i = 0
+        self._man_start = 0.0
+        self._after_man: str | None = None          # 동작이 끝나면 다시 시작할 찾기 단계
 
     def _set_phase(self, phase: str, now: float) -> None:
         self._phase, self._phase_start = phase, now
 
+    def _start_maneuver(self, steps: list[tuple[str, int, int, float]], now: float, after: str | None) -> None:
+        steps = [s for s in steps if s[3] > 0]
+        if steps:
+            self._man, self._man_i, self._man_start, self._after_man = steps, 0, now, after
+
+    def _maneuver_step(self, now: float) -> NavStep | None:
+        while self._man is not None:
+            name, stride, angle, dur = self._man[self._man_i]
+            if now - self._man_start <= dur:
+                return NavStep("move", stride, angle, {"maneuver": name, "front_cm": self._last_cm})
+            self._man_i += 1
+            self._man_start = now
+            if self._man_i >= len(self._man):
+                self._man = None
+                if self._after_man is not None and self._explore_start is not None:
+                    self._set_phase(self._after_man, now)
+                    if self._after_man == "scan":
+                        self._scan_log = []
+        return None
+
     def on_reject(self, err: str | None, now: float) -> None:
-        """ESP32 거절 알림. 찾으며 걷다가 앞 장애물이면 돌아서 다른 쪽으로 (좌우 번갈아)."""
-        if err == "obstacle" and self._phase == "walk":
-            self._avoid_flip = -self._avoid_flip
-            self._turn = self._avoid_flip * int(min(self.cfg.search_turn_deg or 30, self.cfg.max_angle_deg))
-            self._phase_s = self.cfg.explore_avoid_s
-            self._set_phase("avoid", now)
+        """ESP32 거절 알림. 앞 장애물이면: 뒤로 → 돌기(좌우 번갈아) → (마커로 가던 중이면) 조금 앞으로 돌아가기."""
+        if err != "obstacle":
+            return
+        if self._man is not None and self._man[self._man_i][0] != "detour":
+            return                                  # 이미 피하는 중 (돌아가다 또 막히면 다시)
+        cfg = self.cfg
+        searching = self._explore_start is not None
+        if searching and self._phase != "walk":
+            return                                  # 제자리 회전 중엔 막히지 않음 (보폭 0)
+        self._avoid_flip = -self._avoid_flip
+        turn = self._avoid_flip * int(min(cfg.search_turn_deg or 30, cfg.max_angle_deg))
+        steps = [("back", -int(cfg.stride_mm), 0, cfg.back_s), ("avoid", 0, turn, cfg.explore_avoid_s)]
+        if not searching:
+            steps.append(("detour", int(cfg.stride_mm), 0, cfg.detour_s))
+        self._start_maneuver(steps, now, "walk" if searching else None)
 
     def on_ack(self, front_cm: float | None, now: float) -> None:
         """ESP32 nav_move 응답의 앞 초음파 거리. 둘러보는 동안 모아 가장 트인 쪽을 고른다."""
+        if front_cm is not None and not (0 < front_cm <= self.cfg.bad_cm):
+            front_cm = None                         # 측정 실패 (6553.5 등)
         self._last_cm = front_cm
-        if self._phase == "scan" and front_cm is not None:
+        if self._phase == "scan" and self._man is None and front_cm is not None:
             self._scan_log.append((now - self._phase_start, float(front_cm)))
 
     def _open_offset_s(self) -> float | None:
-        """둘러보기 시작부터 '가장 트인 쪽'을 바라본 때까지의 초. 거리 기록이 없으면 None."""
+        """둘러보기 시작부터 '가장 트인 쪽'을 바라본 때까지의 초. 거리 기록이 없으면 None.
+        초음파는 약 50cm 너머를 잘 못 봐서(실기기: 트인 쪽도 51~52) 가장 큰 값 하나가 아니라,
+        가장 큰 값 근처(open_tol_cm)가 가장 길게 이어진 구간의 가운데를 고른다."""
         log = self._scan_log
         if not log:
             return None
         cap = self.cfg.open_cap_cm
-        vals = [min(cm, cap) if cm > 0 else 0.0 for _, cm in log]
+        vals = [min(cm, cap) for _, cm in log]
         # 이웃 3개 중앙값 (초음파가 한 번 튄 값으로 고르지 않게)
         smooth = [sorted(vals[max(0, i - 1):i + 2])[len(vals[max(0, i - 1):i + 2]) // 2] for i in range(len(vals))]
-        best = max(range(len(smooth)), key=lambda i: smooth[i])
-        return log[best][0]
+        thr = max(smooth) - self.cfg.open_tol_cm
+        best_run, run = (0, 0), None
+        for i, v in enumerate(smooth + [float("-inf")]):
+            if v >= thr and run is None:
+                run = i
+            elif v < thr and run is not None:
+                if i - run > best_run[1] - best_run[0]:
+                    best_run = (run, i)
+                run = None
+        mid = (best_run[0] + best_run[1] - 1) // 2
+        return log[mid][0]
 
     def _start_scan(self, now: float) -> None:
         cfg = self.cfg
@@ -117,6 +171,9 @@ class MarkerApproach:
         self._scan_turn = int((sign if self._last_off > 0 else -sign) * min(cfg.search_turn_deg, cfg.max_angle_deg))
         self._scan_log = []
         self._set_phase("scan", now)
+        if cfg.clear_cm is not None and self._last_cm is not None and self._last_cm < cfg.clear_cm:
+            # 벽에 붙어서 제자리 회전하면 돌면서 밀려 부딪힘 → 먼저 뒤로
+            self._start_maneuver([("back", -int(cfg.stride_mm), 0, cfg.back_s)], now, "scan")
 
     def _start_face(self, now: float) -> None:
         """한 바퀴 둘러본 뒤 가장 트인 쪽으로 돌아선다 (짧은 쪽으로). 거리를 모르면 무작위 방향."""
@@ -145,6 +202,9 @@ class MarkerApproach:
         cfg = self.cfg
         if self._start is None:
             self._start = now
+        man = self._maneuver_step(now)          # 뒤로·돌기·돌아가기 중이면 그게 먼저
+        if man is not None:
+            return man
         m = self._pick(markers)
         if m is None and cfg.search_turn_deg:
             # 찾기 켬: lost_s 동안 못 보면 (처음 시작도 같음) 제자리에서 돌며 찾는다 → 보이면 바로 다가가기로
@@ -165,16 +225,19 @@ class MarkerApproach:
                 if not cfg.explore_walk_s:
                     return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
                 self._start_face(now)
-            elif self._phase in ("face", "avoid") and now - self._phase_start > self._phase_s:
+            elif self._phase == "face" and now - self._phase_start > self._phase_s:
                 self._set_phase("walk", now)
             elif self._phase == "walk" and el > cfg.explore_walk_s:
                 self._start_scan(now)
+                man = self._maneuver_step(now)      # 벽에 가까우면 둘러보기 전에 뒤로
+                if man is not None:
+                    return man
             info = {"search": self._phase, "search_s": round(total, 1), "front_cm": self._last_cm}
             if self._phase == "face":
                 info.update(self._face_info)
             if self._phase == "walk":
                 return NavStep("move", int(cfg.stride_mm), 0, info)
-            if self._phase in ("face", "avoid"):
+            if self._phase == "face":
                 return NavStep("move", 0, int(self._turn), info)
             return NavStep("move", 0, int(self._scan_turn), info)
         if m is None:
