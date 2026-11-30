@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -34,7 +35,8 @@ class ApproachConfig:
     search_s: float = 45.0          # 한 번 둘러보기(제자리 회전) 시간 (M0: 약 9°/s → 40초 ≈ 한 바퀴)
     explore_walk_s: float = 0.0     # 둘러봐도 없으면 이만큼 앞으로 걷고 다시 둘러보기. 0이면 둘러보기 한 번 뒤 놓침
     explore_avoid_s: float = 10.0   # 걷다가 앞 장애물(ESP32 "obstacle")이면 이만큼 제자리 회전 후 다시 걷기 (≈ 90°)
-    explore_s: float = 180.0        # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
+    open_cap_cm: float = 150.0      # 가장 트인 쪽 고를 때 이보다 먼 값은 같게 봄 (M0: 150cm 이상은 들쭉날쭉)
+    explore_s: float = 180.0       # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
     @classmethod
@@ -60,7 +62,7 @@ class NavStep:
 
 
 class MarkerApproach:
-    def __init__(self, cfg: ApproachConfig, target_id: int | None = None) -> None:
+    def __init__(self, cfg: ApproachConfig, target_id: int | None = None, rng_seed: int | None = None) -> None:
         self.cfg = cfg
         self.target_id = target_id
         self._last_seen: float | None = None
@@ -71,14 +73,59 @@ class MarkerApproach:
         self._explore_start: float | None = None   # 찾기 시작 시각 (마커를 보면 None)
         self._phase: str | None = None              # 찾기 단계: scan(둘러보기) / walk(조금 걷기) / avoid(장애물 피해 돌기)
         self._phase_start = 0.0
+        self._phase_s = 0.0                         # face·avoid 단계 길이
+        self._turn = 0                              # face·avoid 회전 각도 (부호 = 방향)
+        self._scan_turn = 0                         # 둘러보기 회전 각도 (부호 = 방향)
+        self._scan_log: list[tuple[float, float]] = []   # 둘러보는 동안 (시각, 앞 거리 cm)
+        self._avoid_flip = 1                        # 장애물 피할 때 좌우를 번갈아 (같은 패턴 반복 방지)
+        self._rng = random.Random(rng_seed)
 
     def _set_phase(self, phase: str, now: float) -> None:
         self._phase, self._phase_start = phase, now
 
     def on_reject(self, err: str | None, now: float) -> None:
-        """ESP32 거절 알림. 찾으며 걷다가 앞 장애물이면 방향을 바꾼다."""
+        """ESP32 거절 알림. 찾으며 걷다가 앞 장애물이면 돌아서 다른 쪽으로 (좌우 번갈아)."""
         if err == "obstacle" and self._phase == "walk":
+            self._avoid_flip = -self._avoid_flip
+            self._turn = self._avoid_flip * int(min(self.cfg.search_turn_deg or 30, self.cfg.max_angle_deg))
+            self._phase_s = self.cfg.explore_avoid_s
             self._set_phase("avoid", now)
+
+    def on_ack(self, front_cm: float | None, now: float) -> None:
+        """ESP32 nav_move 응답의 앞 초음파 거리. 둘러보는 동안 모아 가장 트인 쪽을 고른다."""
+        if self._phase == "scan" and front_cm is not None:
+            self._scan_log.append((now - self._phase_start, float(front_cm)))
+
+    def _open_offset_s(self) -> float | None:
+        """둘러보기 시작부터 '가장 트인 쪽'을 바라본 때까지의 초. 거리 기록이 없으면 None."""
+        log = self._scan_log
+        if not log:
+            return None
+        cap = self.cfg.open_cap_cm
+        vals = [min(cm, cap) if cm > 0 else 0.0 for _, cm in log]
+        # 이웃 3개 중앙값 (초음파가 한 번 튄 값으로 고르지 않게)
+        smooth = [sorted(vals[max(0, i - 1):i + 2])[len(vals[max(0, i - 1):i + 2]) // 2] for i in range(len(vals))]
+        best = max(range(len(smooth)), key=lambda i: smooth[i])
+        return log[best][0]
+
+    def _start_scan(self, now: float) -> None:
+        cfg = self.cfg
+        sign = 1 if cfg.invert_turn else -1
+        self._scan_turn = int((sign if self._last_off > 0 else -sign) * min(cfg.search_turn_deg, cfg.max_angle_deg))
+        self._scan_log = []
+        self._set_phase("scan", now)
+
+    def _start_face(self, now: float) -> None:
+        """한 바퀴 둘러본 뒤 가장 트인 쪽으로 돌아선다 (짧은 쪽으로). 거리를 모르면 무작위 방향."""
+        cfg = self.cfg
+        off = self._open_offset_s()
+        if off is None:
+            off = self._rng.uniform(0.2, 0.8) * cfg.search_s
+        if off <= cfg.search_s / 2:
+            self._turn, self._phase_s = self._scan_turn, off           # 둘러본 방향 그대로 더 돌기
+        else:
+            self._turn, self._phase_s = -self._scan_turn, cfg.search_s - off   # 반대로 돌아가기
+        self._set_phase("face", now)
 
     def _pick(self, markers: list[MarkerObs]) -> MarkerObs | None:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
@@ -96,9 +143,10 @@ class MarkerApproach:
                 return NavStep("hold", info={"missing_s": round(since, 2)})
             # 둘러보기(제자리 한 바퀴) → 없으면 조금 걷기 → 다시 둘러보기 … (explore_s까지).
             # 걷는 중 카메라가 흔들려 잘 못 보므로 주로 서서 둘러볼 때 찾는다. 걷다가 장애물이면 돌아서 다른 쪽으로.
+            # 가장 트인 쪽: 둘러보는 동안 ESP32가 보낸 앞 거리(front_cm)로 고른다 (on_ack).
             if self._explore_start is None:
                 self._explore_start = now
-                self._set_phase("scan", now)
+                self._start_scan(now)
             total = now - self._explore_start
             if total > cfg.explore_s:
                 return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
@@ -106,17 +154,17 @@ class MarkerApproach:
             if self._phase == "scan" and el > cfg.search_s:
                 if not cfg.explore_walk_s:
                     return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
+                self._start_face(now)
+            elif self._phase in ("face", "avoid") and now - self._phase_start > self._phase_s:
                 self._set_phase("walk", now)
             elif self._phase == "walk" and el > cfg.explore_walk_s:
-                self._set_phase("scan", now)
-            elif self._phase == "avoid" and el > cfg.explore_avoid_s:
-                self._set_phase("walk", now)
+                self._start_scan(now)
             info = {"search": self._phase, "search_s": round(total, 1)}
             if self._phase == "walk":
                 return NavStep("move", int(cfg.stride_mm), 0, info)
-            sign = 1 if cfg.invert_turn else -1
-            angle = (sign if self._last_off > 0 else -sign) * min(cfg.search_turn_deg, cfg.max_angle_deg)
-            return NavStep("move", 0, int(angle), info)
+            if self._phase in ("face", "avoid"):
+                return NavStep("move", 0, int(self._turn), info)
+            return NavStep("move", 0, int(self._scan_turn), info)
         if m is None:
             if self._last_seen is None:          # 아직 한 번도 못 봄 → find_s 동안 찾는 중
                 if now - self._start <= cfg.find_s:

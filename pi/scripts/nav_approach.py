@@ -8,7 +8,8 @@
 - 0.2초마다 nav_move(ttl 0.6초)를 다시 보낸다. 스크립트가 멈추거나 죽으면 ESP32가 0.6초 안에 스스로 선다.
 - 도착(마커가 충분히 큼)·놓침(1.5초, 처음에는 10초까지 찾음)·시간 초과·Ctrl+C → nav_stop.
 - 마커를 1.5초 못 보면 (처음 시작도) 찾기: 제자리에서 ±30°로 한 바퀴 둘러보기(40초, 마지막으로 본 쪽으로)
-  → 없으면 앞으로 8초(약 50cm) 걷기 → 다시 둘러보기 … 최대 3분. 걷다가 앞 25cm 장애물이면 약 90° 돌아서 다른 쪽으로.
+  → 없으면 둘러볼 때 앞 초음파가 가장 멀었던(트인) 쪽으로 돌아서 8초(약 50cm) 걷기 → 다시 둘러보기 … 최대 3분.
+  걷다가 앞 25cm 장애물이면 약 90° 돌아서 다른 쪽으로 (좌우 번갈아). ESP32가 거리를 안 보내면 무작위 방향.
   보이면 바로 다가가기. --no-search면 예전처럼 멈춰 기다림. 찾기를 끝까지 보려면 --seconds 240.
 - 잠깐 못 봄(hold)에는 아무것도 안 보냄 → 직전 명령이 ttl 동안 이어지다 ESP32가 스스로 선다 (섰다 걸었다 방지).
 - --dry-run은 도착·놓침에도 끝내지 않고 --seconds 동안 계속 출력 (로봇을 돌려 가며 방향 확인).
@@ -94,6 +95,8 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
             while (msg := link.read_message(timeout_s=0.0)) is not None:
                 if msg.get("t") == sm.ACK:
                     err = None if msg.get("ok", True) else msg.get("err")
+                    if "front_cm" in msg and hasattr(approach, "on_ack"):
+                        approach.on_ack(msg["front_cm"], clock())   # 둘러볼 때 가장 트인 쪽 고르기
                     if err and hasattr(approach, "on_reject"):
                         approach.on_reject(err, clock())   # 찾으며 걷다 장애물 → 방향 바꾸기
                     if err != last_err:        # 바뀔 때만 (0.2초마다 같은 줄 방지)

@@ -217,3 +217,15 @@ def test_obstacle_stops_while_walking(monkeypatch):
         t += config.SONAR_READ_MS
         n.tick(t)
     assert not n.active and n.last_stop == "obstacle" and gait.calls[-1] == ("stop",)
+
+
+def test_ack_has_front_cm_and_turning_reads_sonar(monkeypatch):
+    from drivers.sonar import Sonar
+    n, gait, *_ = make(monkeypatch)
+    n.sonar = Sonar(FakeSonarDev([137.5]))
+    s, sent, _ = make_serial(monkeypatch, n)
+    s._handle_line('{"t":"nav_move","id":3,"stride":0,"angle":30,"ttl_ms":600}')   # 제자리 회전 중에도 읽음
+    assert sent[-1] == {"t": "ack", "id": 3, "ok": True, "front_cm": 137.5}
+    n.sonar = None
+    s._handle_line('{"t":"nav_move","id":4,"stride":0,"angle":30,"ttl_ms":600}')
+    assert "front_cm" not in sent[-1]                                              # 센서 없으면 필드 없음

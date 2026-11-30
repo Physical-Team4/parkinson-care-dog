@@ -77,6 +77,7 @@ class SerialCommands:
             return
         msg_id = msg.get("id")
         ok, err = True, None
+        extra = None                  # ack에 덧붙일 값 (nav_move → front_cm)
         if t == "hb":
             self.hb.beat()
         elif t == "walk":
@@ -89,8 +90,11 @@ class SerialCommands:
             if self.nav is None:
                 ok, err = False, "unknown"
             else:
-                ok, err = self.nav.move(msg.get("stride", 0), msg.get("angle", 0),
-                                        msg.get("ttl_ms", 0), utime.ticks_ms())
+                now = utime.ticks_ms()
+                ok, err = self.nav.move(msg.get("stride", 0), msg.get("angle", 0), msg.get("ttl_ms", 0), now)
+                cm = self.nav.front_cm(now)
+                if cm is not None:
+                    extra = {"front_cm": cm}  # Pi 찾기: 둘러볼 때 가장 트인 쪽 고르기
         elif t == "nav_stop":
             if self.nav is not None:
                 self.nav.stop("nav_stop")
@@ -127,6 +131,8 @@ class SerialCommands:
             reply = {"t": "ack", "id": msg_id, "ok": ok}
             if err:
                 reply["err"] = err
+            if extra:
+                reply.update(extra)
             send(reply)
 
     def play_sound(self, track):

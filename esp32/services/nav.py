@@ -24,7 +24,18 @@ class Nav:
         self.last_stop = None         # 마지막 정지 이유 (디버그)
 
     def _blocked(self, stride, now):
-        return stride > 0 and self.sonar is not None and self.sonar.near(now, config.NAV_STOP_CM)
+        # 이동 중에는 보폭과 상관없이 늘 읽는다 (제자리 회전 중 거리 → Pi가 가장 트인 쪽을 고름). 막는 건 앞으로 걸을 때만
+        if self.sonar is None:
+            return False
+        if config.NAV_STOP_CM is None:
+            self.sonar.update(now)
+            return False
+        near = self.sonar.near(now, config.NAV_STOP_CM)
+        return stride > 0 and near
+
+    def front_cm(self, now):
+        """최근 앞 초음파 거리(cm). 없으면 None (ack·status의 front_cm)."""
+        return self.sonar.recent_cm(now) if self.sonar is not None else None
 
     def move(self, stride, angle, ttl_ms, now):
         """반환 (ok, err). err: busy(F3 보행 중) / no_pi(하트비트 없음) / tipped / obstacle(앞 장애물) / bad"""

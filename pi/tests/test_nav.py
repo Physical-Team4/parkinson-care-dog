@@ -229,16 +229,38 @@ def test_explore_scan_walk_avoid_cycle():
     a.step([], 0.0)
     s = a.step([], 2.0)
     assert s.info["search"] == "scan" and (s.stride, s.angle) == (0, 30)        # 둘러보기
+    # 둘러보는 동안 앞 거리: 대부분 벽(40cm), 둘러보기 30초째(약 270°)만 트임(200cm) — 한 번만 튄 값(10초째)은 무시
+    for k in range(1, 40):
+        cm = 200.0 if 29 <= k <= 31 else (300.0 if k == 10 else 40.0)
+        a.on_ack(cm, 2.0 + k)
     s = a.step([], 43.0)
-    assert s.info["search"] == "walk" and (s.stride, s.angle) == (CFG.stride_mm, 0)   # 한 바퀴 뒤 걷기
-    a.on_reject("obstacle", 45.0)
-    s = a.step([], 45.2)
+    # 트인 쪽은 29~31초째(첫 값 29초) → 반 바퀴(20초)보다 멀어 반대로 11초 돌아감
+    assert s.info["search"] == "face" and (s.stride, s.angle) == (0, -30)
+    assert a.step([], 53.5).info["search"] == "face"
+    s = a.step([], 54.5)
+    assert s.info["search"] == "walk" and (s.stride, s.angle) == (CFG.stride_mm, 0)   # 트인 쪽으로 걷기
+    a.on_reject("obstacle", 55.0)
+    s = a.step([], 55.2)
     assert s.info["search"] == "avoid" and s.stride == 0                      # 장애물 → 돌기
-    assert a.step([], 55.5).info["search"] == "walk"                           # 10초 돈 뒤 다시 걷기
-    assert a.step([], 64.0).info["search"] == "scan"                           # 8초 걸은 뒤 다시 둘러보기
-    assert a.step([mk(cx=0.5)], 70.0).info.get("search") is None              # 찾으면 다가가기
-    a.step([], 72.0)
-    assert a.step([], 72.0 + 181).action == "lost"                             # 다시 찾기 3분 초과
+    first = s.angle
+    assert a.step([], 65.5).info["search"] == "walk"                           # 10초 돈 뒤 다시 걷기
+    a.on_reject("obstacle", 66.0)
+    assert a.step([], 66.2).angle == -first                                    # 다음 장애물은 반대쪽으로
+    assert a.step([], 76.5).info["search"] == "walk"
+    assert a.step([], 85.0).info["search"] == "scan"                           # 8초 걸은 뒤 다시 둘러보기
+    assert a.step([mk(cx=0.5)], 90.0).info.get("search") is None              # 찾으면 다가가기
+    a.step([], 92.0)
+    assert a.step([], 92.0 + 181).action == "lost"                             # 다시 찾기 3분 초과
+
+
+def test_explore_without_distance_picks_random_direction():
+    import dataclasses
+    cfg = dataclasses.replace(CFG, search_turn_deg=30, search_s=40, explore_walk_s=8)
+    a = MarkerApproach(cfg, 1, rng_seed=1)
+    a.step([], 0.0)
+    a.step([], 2.0)
+    s = a.step([], 43.0)                                                       # 예전 ESP32: front_cm 없음
+    assert s.info["search"] == "face" and s.stride == 0 and 0 < a._phase_s <= 20
 
 
 def test_run_passes_obstacle_to_approach():

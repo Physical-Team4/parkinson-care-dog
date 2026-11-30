@@ -72,7 +72,9 @@
   - **시험 구현 (2026-11-30, A, 합의 전)**: `nav_move {stride, angle, ttl_ms}` → `ack`(거절 `err`: `busy` F3 보행 중 / `no_pi` 하트비트 없음 / `tipped` / `obstacle` 앞 장애물 / `bad`),
     `nav_stop`, 기존 `stop`도 이동을 멈춤, `status.mode = "navigating"`. ESP32 정지: TTL 지남·하트비트 끊김·넘어짐·F3 시작·
     **앞 초음파 `NAV_STOP_CM`(25cm) 안 장애물 2번 연속** (앞으로 걸을 때만, 제자리 회전은 허용. 2026-11-30 추가).
-    **아직 없음**: `nav_blocked` 알림 메시지, `status.front_cm` (지금은 `ack err: "obstacle"`로만 알 수 있음, 그래서 Pi는 nav_move에 id를 붙임). 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
+    `nav_move`의 **`ack`에 `front_cm`**(앞 초음파 cm, 최근 1초 안 값, 없으면 필드 없음)을 덧붙인다 (2026-12-01): 제자리 회전 중에도 읽어
+    Pi가 둘러보며 **가장 트인 쪽**을 고른다. 그래서 Pi는 nav_move에 id를 붙인다 (5Hz ack).
+    **아직 없음**: `nav_blocked` 알림 메시지, `status.front_cm` (status는 256바이트 한도에 가까워 ack로 대신). 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
 
 ## 하트비트·장애 처리
 - ESP32는 `hb`가 **5초**(제안, `esp32/config.py` `PI_TIMEOUT_MS`) 넘게 안 오면 Pi 무응답으로 판단 (`shutdown`을 받으면 바로).
