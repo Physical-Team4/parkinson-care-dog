@@ -33,7 +33,7 @@ TODO(D): 원래 명세의 실제 키 이름 확인 ([todo.md](todo.md)).
 
 | 규칙 | 구현 |
 |---|---|
-| status 10초 없음 → 연결 끊김 | pg_cron 10초마다 `check_robot_disconnected()`; 대시보드는 `robot_latest.connected`로도 표시 |
+| status 10초 없음 → 연결 끊김 | 006부터: 알람은 status **30초** 없음(`alert_rules.after_seconds`), 끊김 구간당 1건 (pg_cron 10초마다 `check_robot_disconnected()`). 대시보드는 `robot_latest.connected`(10초)·`age_seconds`로 연결됨 / 응답 지연(10~30초) / 끊김 표시 ([db.md](db.md#알람)) |
 | 배터리 < 20% → 주의, 30분에 1번 | `robot_status` insert 트리거 → `report_alert('battery_low')` |
 | `robot_tipped` → 주의, 5분에 1번 | 〃 `robot_tipped` |
 | `pi_temp_c` ≥ 75 → 과열 경고 | 〃 `overheat` |
@@ -73,7 +73,7 @@ TODO(D): 원래 명세의 실제 키 이름 확인 ([todo.md](todo.md)).
 |---|---|
 | 알람 목록 | `select alerts order by occurred_at desc limit 50` |
 | 알람 실시간 | Realtime `postgres_changes` on `alerts` (INSERT, UPDATE) |
-| 최신 상태 + 연결 여부 | `select robot_latest` (2~5초 주기 조회) |
+| 최신 상태 + 연결 여부 | `select robot_latest` (2~5초 주기 조회). 006: `age_seconds` = 서버 기준 마지막 status 이후 초 |
 | 따라오기 거리 1분 그래프 | `select received_at, follow_distance_cm from robot_status where received_at > now() - 1분` |
 | 자세 | Realtime Broadcast `robot:pose` (private) |
 | 7일 카드 | `rpc daily_stats({ p_days: 7 })` |

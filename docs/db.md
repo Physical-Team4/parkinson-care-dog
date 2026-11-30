@@ -70,9 +70,17 @@ SQLite 초안 대비: `pose_latest` 제거(→ Broadcast), `speakers` 제거(→
 | battery_low (< 20%) | warning | 30분 | ✓ | `robot_status` insert 트리거 |
 | robot_tipped | warning | 5분 | ✓ | 〃 |
 | overheat (≥ 75°C) | warning ⚠️ 임시 | 5분 ⚠️ 임시 | ✓ | 〃 |
-| disconnected (status 10초 없음) | warning ⚠️ 임시 | 5분 ⚠️ 임시 | ✓ | pg_cron 10초 |
+| disconnected (status **30초** 없음, 006) | warning ⚠️ 임시 | 끊김 구간당 1건 (5분 안 재끊김은 합침) | ✓ | pg_cron 10초 |
 
 ⚠️ 임시값은 `alert_rules.provisional = true`. 확정되면 `update alert_rules ...`만 하면 된다 (마이그레이션 불필요).
+
+연결 끊김 (006, 2026-11-30 D):
+- 끊김 기준은 `alert_rules.after_seconds` (disconnected = 30초, status 2초 주기 15번 연속 누락). 10초 기준일 때 Pi 메인 루프가
+  네트워크 요청(요청당 최대 3초)에 잠깐 막히면 로봇이 연결돼 있어도 알람이 났다. 값은 `update alert_rules set after_seconds = ...`.
+- 같은 끊김 구간(마지막 status 이후)에는 알람 1건. 예전에는 끊김이 이어지면 5분마다 새 알람(시간당 12건, [기록](validation/2026-11-29-t4-t8-integration-validation.md) 4-3).
+  다시 연결(status 수신) 뒤 끊기면 새 구간. 5분 안에 끊김·연결이 반복되면 같은 알람의 `merged_count`(끊김 횟수)만 늘어난다.
+- `robot_latest.connected`(10초)는 그대로 두고 `age_seconds`(서버 시계 기준 마지막 status 이후 초)를 덧붙였다.
+  대시보드는 10초 이하 "연결됨", 10~30초 "응답 지연", 30초 넘으면 "연결 끊김"으로 보여 준다 (`dashboard/static/js/model.js` `robotView`).
 
 ## 포즈: Realtime Broadcast (검토 결과)
 

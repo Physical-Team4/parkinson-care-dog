@@ -88,14 +88,29 @@ class SerialCommands:
             self.hb.shutdown()
             sounds.play("shutdown", self.mp3, self.buzzer, utime.ticks_ms())
             log("pi shutdown " + str(msg.get("reason")))
+        elif t == "sound":
+            ok, err = self.play_sound(msg.get("track"))
         else:
-            # TODO(D): sound
             ok, err = False, "unknown"
         if msg_id is not None:
             reply = {"t": "ack", "id": msg_id, "ok": ok}
             if err:
                 reply["err"] = err
             send(reply)
+
+    def play_sound(self, track):
+        """Pi `sound` → MP3 트랙 재생 (F4 발성 훈련 안내 등, D-016). 기존 drivers/mp3.py를 그대로 쓴다.
+        - 보행(박자음이 MP3를 씀) 중에는 거절: 박자음이 끊기지 않게 (err "busy")
+        - track은 SD 카드 파일 번호(1 이상 정수). 번호는 Pi 설정에서만 정한다 (여기서 추측하지 않음)
+        - ack ok는 "재생 명령을 모듈에 보냄"까지. 소리가 끝났는지는 알 수 없다 (모듈이 끝 신호를 안 줌, 미확인)"""
+        if type(track) is not int or track < 1:
+            return False, "bad track"
+        if self.rhythm.mode != "idle":
+            return False, "busy"
+        if not self.mp3.play(track):
+            return False, "no mp3"
+        log("sound " + str(track))
+        return True, None
 
     def send_status(self, rhythm, laser, battery, tilt, now):
         mode = rhythm.mode
@@ -111,4 +126,7 @@ class SerialCommands:
             "laser_on": laser.is_on(),
             "bpm": rhythm.bpm if rhythm.mode == "walking" else None,
             "robot_tipped": tilt.tipped,  # IMU 기울기 (services/tilt.py). IMU 없으면 None
+            # 진단용 (2026-11-30): 잔량·충전 판정에 쓴 전압 중앙값(mV). Pi는 아직 대시보드로 보내지 않음
+            # (robot_status에 열 없음, docs/serial-protocol.md). 시리얼 모니터·PC 중계로 충전기 연결 시 실측할 때 사용
+            "dog_battery_mv": battery.mv(now),
         })

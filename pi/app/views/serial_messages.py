@@ -95,6 +95,13 @@ def settings(now: str | None = None, med_times: list[str] | None = None, bpm: in
     return encode(SETTINGS, **{k: v for k, v in fields.items() if v is not None})
 
 
+def sound(track: int, msg_id: int) -> bytes:
+    """ESP32 MP3 트랙 재생 (F4 발성 훈련 안내 등, D-016). ESP32는 보행 중이면 ack ok:false err "busy"."""
+    if isinstance(track, bool) or not isinstance(track, int) or track < 1:
+        raise ValueError("track must be an int >= 1")
+    return encode(SOUND, msg_id, track=track)
+
+
 def med_ack(due: str, msg_id: int) -> bytes:
     """복약 확인됨 (음성, 또는 이미 확인된 복약을 로봇이 다시 알릴 때) → ESP32는 조용히 대기만 끝낸다."""
     return encode(MED_ACK, msg_id, due=due)

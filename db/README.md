@@ -12,6 +12,7 @@
 | `003_rls.sql` | RLS 켜기, 권한, 정책 |
 | `004_realtime_cron.sql` | Realtime(알람·포즈 Broadcast 정책), pg_cron (Supabase 전용) |
 | `005_medication_missed_guard.sql` | `mark_medication_missed()`: 복약 missed는 pending일 때만 (confirmed 보호) |
+| `006_disconnect_episode.sql` | 연결 끊김 알람: 기준 30초(`alert_rules.after_seconds`), 끊김 구간당 1건. `robot_latest.age_seconds` (2026-11-30, **클라우드 적용 전**) |
 
 적용 방법 (둘 중 하나):
 - Supabase Dashboard → SQL Editor에 파일 내용을 붙여 넣고 순서대로 Run.
