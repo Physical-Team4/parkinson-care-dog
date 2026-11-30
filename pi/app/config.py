@@ -199,7 +199,21 @@ class Settings:
     no_motion_absent_reset_s: float = 10.0  # 사람 없음/판정 불가가 이보다 길면 누적 초기화
     no_motion_min_common_kpts: int = 4      # 이동량 계산에 필요한 공통 관절 수
     # ESP32 status.mode 중 로봇이 움직이는 모드 → F7 누적 멈춤·초기화 (docs/serial-protocol.md)
-    robot_moving_modes: tuple[str, ...] = ("walking",)
+    robot_moving_modes: tuple[str, ...] = ("walking", "navigating")
+
+    # ── 로봇 이동: 마커 하나로 다가가기 (services/nav/approach.py, scripts/nav_approach.py). ⚠️ 전부 임시값 ──
+    nav_hz: float = 5.0                 # nav_move 다시 보내는 주기
+    nav_ttl_ms: int = 600               # 이 안에 다음 명령이 없으면 ESP32가 스스로 정지
+    nav_stride_mm: int = 40             # 마커가 가운데일 때 보폭 (천천히)
+    nav_align_stride_mm: int = 15       # 마커가 옆에 있을 때 보폭 (돌면서 조금씩. move(0, 각도) 제자리 회전은 M0 확인 전)
+    nav_turn_gain_deg: float = 60.0     # 각도 = -gain × (마커 가로 위치 - 0.5). 오른쪽에 있으면 오른쪽(-)으로
+    nav_align_tol: float = 0.12         # 가로 위치가 가운데에서 이만큼 밖이면 보폭 15, 절반 안으로 오면 다시 40
+    nav_coast_s: float = 0.0            # 마커를 잠깐 못 봐도 이 시간까지 직전 명령으로 계속 걷기. 1.0은 더 튀어서 끔 (2026-11-30 실기기)
+    nav_angle_step_deg: int = 5        # 각도를 5° 단위로 (0.2초마다 1°씩 바뀌면 걸음이 흔들림, 2026-11-30 실기기)
+    nav_stop_side_px: float = 200.0     # 마커 한 변이 이 px 이상이면 도착 (15cm 마커 약 60cm, B 측정 기준 추정)
+    nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
+    nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
+    nav_find_s: float = 10.0            # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 
     # 주기 (docs/api.md)
     status_interval_s: float = 2.0
@@ -223,6 +237,20 @@ class Settings:
     # 대기열 재전송
     queue_flush_interval_s: float = 5.0
     queue_max_backoff_s: float = 300.0
+
+    # ── F4 발성 훈련 음성 안내 (D-016, services/voice/f4_guide.py). 측정 없음, 마이크 안 씀 ──
+    # MP3 트랙 번호 = MechDog SD 카드 파일 번호. 문구 파일이 아직 없어 미정 → None이면 안내 끔 (경고).
+    # 시작·발성 안내·쉬기·끝은 필수, 준비(숨 들이쉬기)는 선택. 횟수·시간은 임시값 (팀 협의, docs/todo.md "F4 안내형 준비")
+    f4_guide_track_start: int | None = None
+    f4_guide_track_ready: int | None = None
+    f4_guide_track_phonate: int | None = None
+    f4_guide_track_rest: int | None = None
+    f4_guide_track_end: int | None = None
+    f4_guide_reps: int = 3
+    f4_guide_phonate_s: float = 10.0
+    f4_guide_rest_s: float = 5.0
+    f4_guide_prompt_s: float = 5.0          # 안내 음성 한 개 길이 추정 (MP3 모듈이 재생 끝을 안 알려 줌) → 파일 만든 뒤 실측
+    f4_guide_mic_guard_tail_s: float = 1.0  # 안내가 끝난 뒤에도 마이크 입력을 무시하는 여유 (방 울림)
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -268,4 +296,13 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vad_state_reset=_bool(env.get("VAD_STATE_RESET"), default=True),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
+        f4_guide_track_start=_opt_int(env.get("F4_GUIDE_TRACK_START")),
+        f4_guide_track_ready=_opt_int(env.get("F4_GUIDE_TRACK_READY")),
+        f4_guide_track_phonate=_opt_int(env.get("F4_GUIDE_TRACK_PHONATE")),
+        f4_guide_track_rest=_opt_int(env.get("F4_GUIDE_TRACK_REST")),
+        f4_guide_track_end=_opt_int(env.get("F4_GUIDE_TRACK_END")),
+        f4_guide_reps=_int(env.get("F4_GUIDE_REPS"), 3),
+        f4_guide_phonate_s=_float(env.get("F4_GUIDE_PHONATE_S"), 10.0),
+        f4_guide_rest_s=_float(env.get("F4_GUIDE_REST_S"), 5.0),
+        f4_guide_prompt_s=_float(env.get("F4_GUIDE_PROMPT_S"), 5.0),
     )

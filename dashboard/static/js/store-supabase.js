@@ -14,10 +14,17 @@ function fetchWithTimeout(url, opts = {}){
     .finally(() => clearTimeout(timer));
 }
 
+/** 조건부 update 결과가 0행 = 그사이 다른 사용자가 바꿨거나 지웠음 */
+function conflictIfEmpty(rows){
+  if (rows && rows.length) return rows[0];
+  throw Object.assign(new Error("changed by another user"), {code: "PD_CONFLICT"});
+}
+
 export class SupabaseStore {
   constructor(cfg){
     this.mode = "supabase";
-    this.capabilities = {demo: false, rhythmCommands: false};   // 원격 보행 명령 통로 없음 (PROJECT_PLAN.md 1-3 #9)
+    // 원격 명령 통로 없음 (PROJECT_PLAN.md 1-3 #9). 제안: docs/proposals/2026-11-30-robot-commands.md (팀 합의 전)
+    this.capabilities = {demo: false, rhythmCommands: false, voiceGuideCommands: false};
     this.sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
       auth: {persistSession: true, autoRefreshToken: true},
       global: {fetch: fetchWithTimeout},
@@ -83,9 +90,11 @@ export class SupabaseStore {
   async getSettings(){
     return this._q(this.sb.from("settings").select("target_bpm,target_db,follow_limit_cm,updated_at").eq("id", 1).single());
   }
-  async updateSettings(patch){
-    return this._q(this.sb.from("settings").update(patch).eq("id", 1)
-      .select("target_bpm,target_db,follow_limit_cm,updated_at").single());
+  /** expectedUpdatedAt: 화면이 불러온 updated_at. 그사이 다른 보호자가 저장했으면 덮어쓰지 않고 PD_CONFLICT (다중 사용자) */
+  async updateSettings(patch, expectedUpdatedAt){
+    let qb = this.sb.from("settings").update(patch).eq("id", 1);
+    if (expectedUpdatedAt !== undefined) qb = expectedUpdatedAt === null ? qb.is("updated_at", null) : qb.eq("updated_at", expectedUpdatedAt);
+    return conflictIfEmpty(await this._q(qb.select("target_bpm,target_db,follow_limit_cm,updated_at")));
   }
 
   // ── 복약 일정 (medication_schedule: time_of_day·name·enabled, 1~8개는 DB가 막음) ──
@@ -95,9 +104,10 @@ export class SupabaseStore {
   async addSchedule(row){
     return this._q(this.sb.from("medication_schedule").insert(row).select("id,time_of_day,name,enabled,updated_at").single());
   }
-  async updateSchedule(id, patch){
-    return this._q(this.sb.from("medication_schedule").update(patch).eq("id", id)
-      .select("id,time_of_day,name,enabled,updated_at").single());
+  async updateSchedule(id, patch, expectedUpdatedAt){
+    let qb = this.sb.from("medication_schedule").update(patch).eq("id", id);
+    if (expectedUpdatedAt !== undefined) qb = expectedUpdatedAt === null ? qb.is("updated_at", null) : qb.eq("updated_at", expectedUpdatedAt);
+    return conflictIfEmpty(await this._q(qb.select("id,time_of_day,name,enabled,updated_at")));
   }
   async deleteSchedule(id){ return this._q(this.sb.from("medication_schedule").delete().eq("id", id)); }
   async medicationLogs(sinceIso){
@@ -124,4 +134,5 @@ export class SupabaseStore {
 
   // ── 리듬 큐잉 원격 명령: 통로 미연동 (실제로 보낸 것처럼 꾸미지 않음) ──
   async sendRhythmCommand(){ return {ok: false, error: "not_connected"}; }
+  async sendVoiceGuideCommand(){ return {ok: false, error: "not_connected"}; }
 }

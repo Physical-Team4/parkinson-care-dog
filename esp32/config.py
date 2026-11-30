@@ -32,6 +32,8 @@ MP3_TRACK_ALARM = None
 MP3_TRACK_MEDICATION = None
 MP3_TRACK_PI_LOW = None     # TODO(D): "로봇 배터리를 충전해 주세요" 안내 (pi_low)
 MP3_TRACK_SHUTDOWN = None   # TODO(D): "로봇을 끕니다" 안내 (shutdown)
+# F4 발성 훈련 안내(D-016)는 Pi가 `sound`로 트랙 번호를 보낸다 → 번호는 pi/app/config.py F4_GUIDE_TRACK_* 에서만.
+# ESP32는 받은 번호를 그대로 재생 (controllers/serial_cmd.py play_sound). 문구 MP3 파일은 아직 없음 (docs/todo.md)
 
 # ── MP3 트랙이 None일 때 내장 부저로 대신 (services/sounds.py). (Hz, ms), Hz 0 = 쉼 ──
 # 2026-11-27 D 실기기에서 세 소리 모두 확인 (PC 중계로 pi_low·shutdown 흉내, Pi 꺼짐 중 터치 SOS → 경보). 음량 기준: 복약 "삐빅" 100(작게), 펌웨어 기본 500
@@ -47,7 +49,9 @@ DOG_BATTERY_EMPTY_MV = 6400
 DOG_BATTERY_FULL_MV = 8400
 # 이보다 높으면 LiPo가 아닌 외부 전원(예: 보조배터리 12V 출력에서 12660 고정, 2026-11-27) → None
 DOG_BATTERY_MAX_VALID_MV = 8900
-DOG_BATTERY_READ_MS = 5000
+DOG_BATTERY_READ_MS = 1000          # 전압 읽는 간격 (2026-11-30: 5000 → 1000, 중앙값 필터에 쓸 값을 모으려고)
+DOG_BATTERY_WINDOW_MS = 15000       # 최근 이 시간 안의 값들의 중앙값으로 판단 (서보 움직임 순간 전압 강하·잡음 무시)
+DOG_BATTERY_HYSTERESIS_PCT = 2      # %가 이만큼 이상 바뀔 때만 새 값 (1%p 깜빡임 방지). 임시값, 실기기 확인 후 조정
 
 # ── 넘어짐 → status.robot_tipped (services/tilt.py). IMU read_angle() 기울기 ──
 # 실측 2026-11-27 (D, 정지·서 있는 자세): 바닥 ±0.5°, 옆으로 눕힘 -60°, 앞뒤 34°/-42°, 뒤집기 ±178°.
@@ -85,3 +89,9 @@ GAIT_LIFT_MS = 150          # 다리가 공중에 있는 시간 (짧을수록 �
 GAIT_LIFT_HEIGHT_MM = 25    # 다리 드는 높이 (낮을수록 안정적)
 GAIT_START_DELAY_MS = 100   # 걸음 설정 후 출발까지 대기
 GAIT_STOP_POSE_DELAY_MS = 1000  # 정지 후 기본 자세로 돌아가기까지
+
+# ── 로봇 이동 nav_move·nav_stop (services/nav.py, docs/navigation.md §6, 합의 전 시험 구현, A) ──
+NAV_STRIDE_LIMIT_MM = 100   # move() 보폭 범위 (위키: -100~100 mm). 넘으면 잘라서 씀
+NAV_ANGLE_LIMIT_DEG = 30    # move() 각도 범위 (위키: -30~30°, 양수 = 왼쪽)
+NAV_TTL_MAX_MS = 1500       # ttl_ms 상한. Pi가 이 안에 다시 안 보내면 스스로 멈춤
+NAV_STOP_CM = None          # TODO(A, M0): 앞 초음파 정지 거리. 단위·범위 실측 전이라 끔 (None)

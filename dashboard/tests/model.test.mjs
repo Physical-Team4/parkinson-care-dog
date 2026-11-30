@@ -41,30 +41,78 @@ test("alertsView: 50건 밖의 오래된 미확인 알람도 빠지지 않음", 
   assert.equal(v.events.length, 51);
 });
 
-test("robotView: connected·나이, 조회 실패면 알 수 없음(null)", () => {
+test("robotView: 10초 안 연결 / 10~30초 응답 지연(끊김 아님) / 30초 넘으면 끊김, 조회 실패면 알 수 없음(null)", () => {
   const now = Date.parse("2026-11-26T01:00:05Z");
-  assert.equal(M.robotView({received_at: "2026-11-26T01:00:00Z", connected: true}, now).online, true);
-  assert.equal(M.robotView({received_at: "2026-11-26T01:00:00Z", connected: false}, now).online, false);
-  assert.equal(M.robotView(null, now).online, false);
-  assert.equal(M.robotView({received_at: "2026-11-26T01:00:00Z"}, now, false).online, null);
-  assert.equal(M.robotView({received_at: "2026-11-26T00:59:00Z"}, now).online, false);   // connected 없으면 10초 기준
+  const v = (r, ok) => M.robotView(r, now, ok);
+  assert.equal(v({received_at: "2026-11-26T01:00:00Z", connected: true}).link, "online");
+  // 2026-11-30: 서버가 connected=false(10초 넘음)여도 30초 전까지는 "응답 지연" → 끊김·재연결이 반복 표시되지 않게
+  const late = v({received_at: "2026-11-26T00:59:45Z", connected: false});
+  assert.deepEqual([late.link, late.online, late.delayed], ["delayed", true, true]);
+  const gone = v({received_at: "2026-11-26T00:59:30Z", connected: false});
+  assert.deepEqual([gone.link, gone.online], ["offline", false]);
+  assert.equal(v(null).online, false);
+  assert.equal(v({received_at: "2026-11-26T01:00:00Z"}, false).online, null);
+  assert.equal(v({received_at: "2026-11-26T00:59:00Z"}).online, false);   // connected 없으면 이 PC 시계로
 });
 
-test("connectionRows: 안 보낸 값은 측정값처럼 보이지 않게 미연동/데이터 없음", () => {
-  const v = {status: {esp32_ok: true, mode: "walking", dog_battery_pct: null, pi_battery_pct: 55, pi_charging: null, received_at: "x"}, online: true};
+test("robotView: 서버 기준 age_seconds(db 006)를 쓰면 대시보드 PC 시계가 틀려도 정확", () => {
+  const skewed = Date.parse("2026-11-26T01:01:00Z");      // PC 시계가 55초 빠름
+  const r = {received_at: "2026-11-26T01:00:00Z", connected: true, age_seconds: 2.1};
+  assert.equal(M.robotView(r, skewed).link, "online");
+  assert.equal(M.robotView(r, skewed).age_seconds, 2.1);
+  assert.equal(M.robotView({...r, connected: false, age_seconds: 12}, skewed).link, "delayed");
+  assert.equal(M.robotView({...r, connected: false, age_seconds: 45}, skewed).link, "offline");
+});
+
+test("connectionRows: 안 보낸 값은 측정값처럼 보이지 않게 데이터 없음, 배터리와 충전은 따로", () => {
+  const v = {status: {esp32_ok: true, mode: "walking", dog_battery_pct: null, pi_battery_pct: 55, pi_charging: null, received_at: "2026-11-26T01:00:00Z"}, online: true};
   const c = M.connectionRows(v);
-  assert.deepEqual(c.dogBattery, ["none", "미연동 (ESP32가 아직 안 보냄)"]);
-  assert.deepEqual(c.piBattery, ["value", 55]);
-  assert.equal(c.charging[0], "none");
+  assert.equal(c.dogBattery[0], "none");
+  assert.match(c.dogBattery[1], /데이터 없음/);
+  assert.deepEqual(c.piBattery.slice(0, 2), ["value", 55]);
+  assert.equal(c.piCharging[0], "none");
   assert.equal(c.esp[0], "ok");
-  const off = M.connectionRows({...v, online: false});
-  assert.equal(off.esp[0], "unknown");
-  assert.equal(off.mode, "-");
+  assert.equal(c.dogCharging[0], "none");                   // 보행 중에는 ESP32가 충전 여부를 안 보냄 → 단정하지 않음
+  assert.equal(c.last, null);
   // 로봇 충전 중: ESP32가 외부 전원을 감지하면 mode "charging" + 잔량 null
   const chg = M.connectionRows({...v, status: {...v.status, mode: "charging"}});
   assert.equal(chg.mode, "충전 중");
-  assert.match(chg.dogBattery[1], /충전 중/);
-  assert.deepEqual(M.connectionRows({...v, status: {...v.status, mode: "charging", dog_battery_pct: 80}}).dogBattery, ["value", 80]);
+  assert.equal(chg.dogCharging[0], "on");
+  assert.match(chg.dogBattery[1], /잔량 측정 불가/);
+  assert.deepEqual(M.connectionRows({...v, status: {...v.status, mode: "charging", dog_battery_pct: 80}}).dogBattery.slice(0, 2), ["value", 80]);
+  assert.equal(M.connectionRows({...v, status: {...v.status, mode: "idle"}}).dogCharging[0], "off");   // 충전기 분리 → 해제
+});
+
+test("connectionRows: 로봇 신호가 끊기면 '충전 중'·잔량을 지금 값처럼 유지하지 않음 (마지막 값은 따로)", () => {
+  const s = {esp32_ok: true, mode: "charging", dog_battery_pct: 64, pi_battery_pct: 70, pi_charging: true, received_at: "2026-11-26T01:00:00Z"};
+  for (const online of [false, null]){
+    const off = M.connectionRows({status: s, online});
+    assert.equal(off.esp[0], "unknown");
+    assert.equal(off.mode, "-");
+    assert.equal(off.dogCharging[0], "none");
+    assert.equal(off.piCharging[0], "none");
+    assert.equal(off.dogBattery[0], "none");
+    assert.deepEqual(off.last, {dog: 64, pi: 70, at: s.received_at});
+  }
+  // ESP32만 응답 없음(Pi는 연결): MechDog 잔량·충전은 알 수 없음
+  const noEsp = M.connectionRows({status: {...s, esp32_ok: false}, online: true});
+  assert.equal(noEsp.dogBattery[0], "none");
+  assert.equal(noEsp.dogCharging[0], "none");
+  // 응답 지연 중에는 값은 보이되 지연 표시
+  const late = M.connectionRows({status: {...s, mode: "idle"}, online: true, delayed: true, age_seconds: 14});
+  assert.equal(late.pi[0], "warn");
+  assert.match(late.dogBattery[2], /14초 지연/);
+});
+
+test("firstN: 최신순 5개만 보이고 나머지는 숨긴 개수로 (데이터는 그대로)", () => {
+  const evs = Array.from({length: 12}, (_, i) => M.toEvent(row({id: i + 1, occurred_at: new Date(Date.UTC(2026, 10, 26, 0, i)).toISOString()})));
+  const f = M.firstN(evs);
+  assert.deepEqual(f.shown.map(e => e.id), [12, 11, 10, 9, 8]);
+  assert.equal(f.hidden, 7);
+  assert.equal(f.all.length, 12);
+  assert.equal(evs.length, 12);
+  assert.equal(M.firstN(evs.slice(0, 3)).hidden, 0);
+  assert.equal(M.ALERTS_SHOWN, 5);
 });
 
 test("syncView: 대시보드 오프라인 / 로봇 오프라인 / 정상 + 지연 도착 건수", () => {
@@ -111,6 +159,27 @@ test("rhythmStartBlock: 팀 안전 조건 (범위·연결·ESP32·넘어짐·배
   assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, robot_tipped: true}}, 96), /넘어져/);
   assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, dog_battery_pct: 10}}, 96), /배터리/);
   assert.equal(M.rhythmStartBlock({...ok, status: {...ok.status, dog_battery_pct: null}}, 96), null);   // 미연동은 막지 않음
+  // 2026-11-30: 박자는 로봇 고정값 → bpm 없이 보냄
+  assert.equal(M.rhythmStartBlock(ok), null);
+  assert.equal(M.rhythmStartBlock(ok, M.RHYTHM_FIXED_BPM), null);
+  assert.match(M.rhythmStartBlock({...ok, delayed: true}), /늦게/);
+  assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, mode: "voice"}}), /발성/);
+});
+
+test("voiceGuideStartBlock: 대기·충전 중에만 F4 안내 시작", () => {
+  const ok = {status: {esp32_ok: true, mode: "idle"}, online: true};
+  assert.equal(M.voiceGuideStartBlock(ok), null);
+  assert.equal(M.voiceGuideStartBlock({...ok, status: {...ok.status, mode: "charging"}}), null);
+  assert.match(M.voiceGuideStartBlock({...ok, status: {...ok.status, mode: "walking"}}), /보행/);
+  assert.match(M.voiceGuideStartBlock({...ok, online: false}), /연결/);
+  assert.match(M.voiceGuideStartBlock({...ok, status: {...ok.status, esp32_ok: false}}), /ESP32/);
+});
+
+test("F4 설정: 안내형(D-016)이 기본, 보정 전 dB 표시 / 고정 BPM은 팀 확정 전 null", () => {
+  assert.equal(M.F4.mode, "guide");
+  assert.equal(M.F4.calibrated, false);
+  assert.equal(M.RHYTHM_FIXED_BPM, null);
+  assert.match(M.errorMessage({code: "PD_CONFLICT"}), /다른 보호자/);
 });
 
 test("validSetting: DB CHECK 범위와 같음", () => {
@@ -138,4 +207,10 @@ test("errorMessage: DB 오류 코드 → 쉬운 문장", () => {
   assert.match(M.errorMessage({code: "42501", message: "not allowed"}), /권한/);
   assert.match(M.errorMessage({name: "NetworkError", message: "Failed to fetch"}), /인터넷/);
   assert.ok(M.isNetworkError(new TypeError("Failed to fetch")));
+});
+
+test("navigating: 화면 이름 '이동 중', 이동 중에는 원격 보행 시작 막음", () => {
+  assert.equal(M.MODE_LABEL.navigating, "이동 중");
+  const robot = {status: {esp32_ok: true, mode: "navigating", robot_tipped: false}, online: true, delayed: false};
+  assert.match(M.rhythmStartBlock(robot), /이동 중/);
 });
