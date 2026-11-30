@@ -134,20 +134,6 @@ details.demo[open] summary::after{content:"접기 ▴"}
 .s.done{background:var(--ok-soft);color:var(--ok)} .s.now{background:var(--warn-soft);color:var(--warn)}
 .s.later{background:var(--panel-2);color:var(--muted)}
 
-/* 리듬 큐잉 미리보기 */
-.floor{position:relative;height:84px;border-radius:12px;background:
-  repeating-linear-gradient(90deg,var(--panel-2) 0 11.5%,var(--line) 11.5% 12.5%);border:1px solid var(--line);overflow:hidden}
-.step{position:absolute;top:50%;width:12.5%;text-align:center;transform:translateY(-50%);font-size:12px;color:var(--muted)}
-.step .foot{font-size:22px;display:block;filter:grayscale(1);opacity:.35;transition:all .1s}
-.step.on{color:var(--ink);font-weight:700}
-.step.on .foot{filter:none;opacity:1}
-.laser{position:absolute;bottom:8px;width:16px;height:6px;border-radius:50%;background:var(--laser);
-  box-shadow:0 0 10px 3px color-mix(in srgb,var(--laser) 60%,transparent);opacity:0;transition:left .08s linear}
-.laser.flash{opacity:1}
-.metro{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.metro input[type=range]{flex:1;min-width:140px;accent-color:var(--brand)}
-.bpm{font-size:22px;font-weight:800;min-width:96px}
-.bpm small{font-size:12px;color:var(--muted);font-weight:600}
 
 /* 발성 그래프 */
 .chart{position:relative}
@@ -381,14 +367,8 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
 
     <!-- F3 리듬 큐잉 보행 -->
     <article class="card fcard">
-      <div class="fhead"><div class="ficon">👣</div><div><div class="fid">F3</div><h3>리듬 큐잉 보행 · 레이저 박자</h3></div><span class="badge info">미리보기</span></div>
-      <div class="floor" id="floor" aria-label="레이저 박자 미리보기"></div>
-      <div class="metro">
-        <div class="bpm num"><span id="bpmVal">96</span> <small>보/분</small></div>
-        <input type="range" id="bpm" min="80" max="110" step="1" value="96" aria-label="박자 (분당 걸음 수)">
-        <button id="metroBtn" aria-pressed="false">▶ 박자 시작</button>
-      </div>
-      <div class="muted">로봇이 앞장서 걸으며 박자음(🔊)과 바닥의 레이저 점(🔴)으로 걸음 박자를 알려줘요. 위 박자는 화면 미리보기예요.</div>
+      <div class="fhead"><div class="ficon">👣</div><div><div class="fid">F3</div><h3>리듬 큐잉 보행 · 레이저 박자</h3></div></div>
+      <div class="muted">로봇이 앞장서 걸으며 박자음(🔊)과 바닥의 레이저 점(🔴)으로 걸음 박자를 알려줘요.</div>
       <div class="subbox">
         <div class="fhead" style="gap:6px"><b style="font-size:14px">🐕 로봇 보행 (리듬 큐잉)</b><span class="badge info" id="rhythmBadge">-</span></div>
         <div class="muted">목표 박자 <b id="targetBpm">-</b>보/분 · 따라오기 한도 <b id="targetFollow">-</b>cm <a href="/settings">(설정에서 변경)</a> · 로봇 지금: <b id="robotWalk">-</b></div>
@@ -738,49 +718,6 @@ setInterval(() => {   // 위급: 매초 '삐-뽀', 주의: 3초마다 짧은 '�
   else if (soundTick++ % 3 === 0){ beep(740, t, 0.15, 0.1, "sine"); }
 }, 1000);
 
-/* ---------- F3 레이저 박자 미리보기 (화면에서만) ---------- */
-const STEPS = 8;
-const floor = $("floor");
-const laser = el("div", undefined, "laser");
-const steps = Array.from({length: STEPS}, (_, i) => {
-  const s = el("div", undefined, "step");
-  s.style.left = (i * 100 / STEPS) + "%";
-  const foot = el("span", "🦶", "foot");
-  if (i % 2) foot.style.transform = "scaleX(-1)";
-  s.append(foot, el("span", i % 2 ? "오른발" : "왼발"));
-  floor.append(s);
-  return s;
-});
-floor.append(laser);
-let metroTimer = null, beat = 0;
-function tickMetro(){
-  steps.forEach((s, i) => s.classList.toggle("on", i === beat));
-  laser.style.left = `calc(${(beat + 0.5) * 100 / STEPS}% - 8px)`;
-  laser.classList.add("flash");
-  setTimeout(() => laser.classList.remove("flash"), 140);
-  if (audioCtx) beep(beat % 4 === 0 ? 1000 : 760, audioCtx.currentTime, 0.05, 0.12, "sine");
-  beat = (beat + 1) % STEPS;
-}
-function startMetro(){
-  clearInterval(metroTimer);
-  metroTimer = setInterval(tickMetro, 60000 / Number($("bpm").value));
-}
-$("bpm").addEventListener("input", () => {
-  $("bpmVal").textContent = $("bpm").value;
-  if (metroTimer) startMetro();
-});
-$("metroBtn").addEventListener("click", async () => {
-  if (metroTimer){
-    clearInterval(metroTimer); metroTimer = null;
-    steps.forEach(s => s.classList.remove("on"));
-    $("metroBtn").textContent = "▶ 박자 시작";
-  } else {
-    await ensureAudio(); beat = 0; tickMetro(); startMetro();
-    $("metroBtn").textContent = "■ 박자 멈춤";
-  }
-  $("metroBtn").setAttribute("aria-pressed", String(!!metroTimer));
-});
-
 /* ---------- 설정 (치료사·보호자가 /settings 에서 정한 값 → 로봇이 가져감) ---------- */
 let settings = null;
 async function loadSettings(){
@@ -791,7 +728,6 @@ async function loadSettings(){
   $("followMax").textContent = s.follow_limit_cm;
   $("targetBpm").textContent = s.target_bpm;
   $("targetFollow").textContent = s.follow_limit_cm;
-  if (!metroTimer){ $("bpm").value = s.target_bpm; $("bpmVal").textContent = s.target_bpm; }
   renderVoice();
   updateRhythm();
 }
