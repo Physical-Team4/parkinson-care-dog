@@ -1,12 +1,12 @@
 """개발용 VAD·음성 명령 확인 (담당 B, 음성 Phase 4·5). 음성은 저장하지 않는다 (발화 구간의 시각·길이·확률·인식 결과만 출력).
 
-pi.main·Supabase·ESP32를 쓰지 않는다. 마이크와 Silero 모델(--vosk면 Vosk도)만 쓴다. 로봇 동작과 연결하지 않는다.
+pi.main·Supabase·ESP32를 쓰지 않는다. 마이크와 Silero 모델(--asr면 SenseVoice도)만 쓴다. 로봇 동작과 연결하지 않는다.
 
     python -m pi.scripts.vad_check --device AB13X --gain 5       # 마이크 30초, 발화마다 한 줄
     python -m pi.scripts.vad_check --seconds 60 --show-prob      # 0.5초마다 최근 확률도 출력
     python -m pi.scripts.vad_check --wav ~/pd-dog-models/samples/silero_test.wav   # 파일로 모델 확인 (16kHz 모노 WAV)
     python -m pi.scripts.vad_check --threshold 0.4 --min-silence-ms 800            # 이번 실행만 기준 변경
-    python -m pi.scripts.vad_check --vosk                       # 발화마다 Vosk 명령 인식 결과도 출력 (Phase 5)
+    python -m pi.scripts.vad_check --asr                        # 발화마다 음성 명령 인식 결과도 출력 (Phase 5, SenseVoice)
 
 옵션은 이번 실행에만 쓰고 .env는 바꾸지 않는다.
 """
@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None, *, model=None, mic=None, recognizer=None
     ap.add_argument("--pre-roll-ms", type=int)
     ap.add_argument("--max-utterance", type=float)
     ap.add_argument("--no-state-reset", action="store_true", help="모델 state 초기화 끄기 (비교용)")
-    ap.add_argument("--vosk", action="store_true", help="발화마다 Vosk 명령 인식 (기본 모델: .env VOSK_MODEL_PATH)")
+    ap.add_argument("--asr", action="store_true", help="발화마다 음성 명령 인식 (SenseVoice, 기본 모델: .env SENSE_VOICE_MODEL_DIR)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -84,14 +84,14 @@ def main(argv: list[str] | None = None, *, model=None, mic=None, recognizer=None
             return 2
     seg = SpeechSegmenter(model, cfg)
     cmd = None
-    if args.vosk or recognizer is not None:
-        from pi.app.services.voice.commands import GRAMMAR, CommandRecognizer
+    if args.asr or recognizer is not None:
+        from pi.app.services.voice.commands import CommandRecognizer
         if recognizer is None:
-            from pi.app.adapters.vosk_recognizer import VoskRecognizer
+            from pi.app.adapters.sense_voice import SenseVoiceRecognizer
             try:
-                recognizer = VoskRecognizer(s.vosk_model_path, GRAMMAR)
+                recognizer = SenseVoiceRecognizer(s.sense_voice_model_dir)
             except (FileNotFoundError, ImportError) as e:
-                print(f"Vosk 모델을 열 수 없음: {e}", file=sys.stderr)
+                print(f"음성 인식 모델을 열 수 없음: {e}", file=sys.stderr)
                 return 2
         cmd = CommandRecognizer(recognizer)
     describe = lambda u: format_utt(u) + format_cmd(cmd.handle(u) if cmd else None)   # noqa: E731

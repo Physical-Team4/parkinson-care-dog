@@ -192,7 +192,7 @@ class Recognition:
 
 
 class SpeechRecognizer(Protocol):
-    """16kHz 모노 발화 → 텍스트 (adapters/vosk_recognizer.py, mock.py). 발화마다 새로 인식한다."""
+    """16kHz 모노 발화 → 텍스트 (adapters/sense_voice.py, mock.py). 발화마다 새로 인식한다."""
 
     def recognize(self, audio: np.ndarray) -> Recognition:
         """audio: float32 -1~1, 16kHz. 보관하지 않는다."""

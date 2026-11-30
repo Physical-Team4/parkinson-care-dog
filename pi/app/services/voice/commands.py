@@ -1,8 +1,8 @@
 """음성 명령 분류 (담당 B, 음성 Phase 5). VAD 발화(Utterance) → 음성 인식 → 명령 이벤트.
 
 - 명령어는 docs/features.md에 있는 것만: "출발"·"걷자" → walk, "멈춰" → stop, "도와줘" → sos, "잘게" → sleep.
-- 인식 범위는 명령어 + `<UNK>`로 제한한다 (adapters/vosk_recognizer.py 설명). `<UNK>`·빈 결과는 명령 아님.
-- 한 발화에 명령어가 여러 개면 첫 번째를 쓴다.
+- 인식은 SenseVoiceSmall(adapters/sense_voice.py, 문장부호 정리 후 텍스트). 인식 단어가 명령어와 **정확히 같을 때만** 명령.
+  빈 결과·다른 말은 명령 아님. 한 발화에 명령어가 여러 개면 첫 번째를 쓴다.
 - 결과는 로그·이벤트로만 낸다. 로봇 동작(walk·stop·알람·취침)과 연결하지 않는다 (Phase 7, D-014·D-015).
 - 안내 음성 재생 중(guard()가 True, 예: F4 안내 `F4GuideSession.mic_guard_active`)에 들어온 발화는 인식하지 않고 버린다.
 """
@@ -18,8 +18,6 @@ from pi.app.services.voice.vad import Utterance
 log = logging.getLogger(__name__)
 
 COMMANDS: dict[str, str] = {"출발": "walk", "걷자": "walk", "멈춰": "stop", "도와줘": "sos", "잘게": "sleep"}
-UNKNOWN = "<UNK>"
-GRAMMAR: list[str] = [*COMMANDS, UNKNOWN]
 
 
 @dataclass(frozen=True)
@@ -28,7 +26,7 @@ class CommandEvent:
     word: str             # 인식된 단어
     start_s: float        # 발화 시각 (VAD 기준 초)
     end_s: float
-    conf: float           # Vosk 단어 신뢰도 (한국어 small 모델은 믿기 어려움, 기록용)
+    conf: float           # 단어 신뢰도. SenseVoice는 주지 않아 0.0 (기록용)
 
 
 @dataclass(frozen=True)

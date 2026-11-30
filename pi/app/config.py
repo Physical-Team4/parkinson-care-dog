@@ -105,8 +105,9 @@ class Settings:
     vad_min_silence_ms: int = 500           # 무음이 이만큼 이어지면 발화 끝 (느린 발화면 늘림)
     vad_pre_roll_ms: int = 300              # 발화 앞에 붙이는 소리
     vad_max_utterance_s: float = 6.0        # 한 발화 최대
-    # 음성 Phase 5 명령 인식 (adapters/vosk_recognizer.py). 기본 model_dir/vosk/vosk-model-small-ko-0.22 (.env VOSK_MODEL_PATH)
-    vosk_model_path: Path | None = None
+    # 음성 Phase 5 명령 인식 (adapters/sense_voice.py). 기본 model_dir/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
+    # (.env SENSE_VOICE_MODEL_DIR, 상대 경로면 model_dir 기준)
+    sense_voice_model_dir: Path | None = None
     vad_state_reset: bool = True            # 발화 끝·조용한 동안 모델 state 초기화 (services/voice/vad.py 설명)
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
@@ -255,6 +256,9 @@ class Settings:
     f4_guide_mic_guard_tail_s: float = 1.0  # 안내가 끝난 뒤에도 마이크 입력을 무시하는 여유 (방 울림)
 
 
+SENSE_VOICE_MODEL_NAME = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+
+
 def load_settings(env_file: Path | None = None) -> Settings:
     if load_dotenv is not None:
         load_dotenv(env_file or REPO_ROOT / ".env", override=False)
@@ -267,9 +271,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
     vad_model_path = Path(env.get("VAD_MODEL_PATH") or "silero_vad.onnx")
     if not vad_model_path.is_absolute():
         vad_model_path = model_dir / vad_model_path
-    vosk_model_path = Path(env.get("VOSK_MODEL_PATH") or "vosk/vosk-model-small-ko-0.22")
-    if not vosk_model_path.is_absolute():
-        vosk_model_path = model_dir / vosk_model_path
+    sense_voice_model_dir = Path(env.get("SENSE_VOICE_MODEL_DIR") or SENSE_VOICE_MODEL_NAME)
+    if not sense_voice_model_dir.is_absolute():
+        sense_voice_model_dir = model_dir / sense_voice_model_dir
     return Settings(
         mock_hardware=_bool(env.get("PD_DOG_MOCK_HARDWARE"), default=False),
         supabase_url=env.get("SUPABASE_URL") or None,
@@ -299,7 +303,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vad_pre_roll_ms=_int(env.get("VAD_PRE_ROLL_MS"), 300),
         vad_max_utterance_s=_float(env.get("VAD_MAX_UTTERANCE_S"), 6.0),
         vad_state_reset=_bool(env.get("VAD_STATE_RESET"), default=True),
-        vosk_model_path=vosk_model_path,
+        sense_voice_model_dir=sense_voice_model_dir,
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
         f4_guide_track_start=_opt_int(env.get("F4_GUIDE_TRACK_START")),

@@ -1,18 +1,18 @@
 """음성 Phase 5 명령 분류. 하드웨어 없이: `pytest pi/tests/test_commands.py`
 
-실제 Vosk 테스트는 모델 폴더(VOSK_MODEL_PATH, 기본 ~/pd-dog-models/vosk/vosk-model-small-ko-0.22)와 vosk가 있어야 돌고,
-없으면 건너뛴다 (건너뛰면 실제 검증 아님).
+실제 SenseVoice 테스트는 모델 폴더(SENSE_VOICE_MODEL_DIR, 기본 ~/pd-dog-models/sherpa-onnx-sense-voice-...-2024-07-17)와
+sherpa-onnx가 있어야 돌고, 없으면 건너뛴다 (건너뛰면 실제 검증 아님).
 """
-import json
+import wave
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from pi.app.adapters import mock
-from pi.app.adapters.vosk_recognizer import VoskRecognizer
+from pi.app.adapters.sense_voice import SenseVoiceRecognizer, normalize
 from pi.app.config import load_settings
-from pi.app.services.voice.commands import COMMANDS, GRAMMAR, UNKNOWN, CommandRecognizer
+from pi.app.services.voice.commands import COMMANDS, CommandRecognizer
 from pi.app.services.voice.vad import Utterance
 from pi.scripts import vad_check
 
@@ -23,9 +23,8 @@ def utt(t=1.0, seconds=0.5):
     return Utterance(t, t + seconds, np.zeros(int(seconds * SR), np.float32), "silence", 0.9, 0.8)
 
 
-def test_grammar_has_documented_commands_and_unk():
+def test_documented_commands():
     assert set(COMMANDS) == {"출발", "걷자", "멈춰", "도와줘", "잘게"}
-    assert GRAMMAR[-1] == UNKNOWN == "<UNK>"      # 한국어 small 모델은 [unk] 대신 <UNK> (vosk-api Issue 2041)
 
 
 @pytest.mark.parametrize("text,command", [("출발", "walk"), ("걷자", "walk"), ("멈춰", "stop"),
@@ -36,14 +35,14 @@ def test_command_mapping(text, command):
     assert r.event.conf == pytest.approx(0.7) and r.event.start_s == 2.0
 
 
-@pytest.mark.parametrize("text", ["<UNK>", "", "<UNK> <UNK>", "안녕"])
+@pytest.mark.parametrize("text", ["", "안녕 세요", "오늘 날씨 좋네", "하나 둘 셋넷 다섯", "찰게", "출발해"])
 def test_not_a_command(text):
     r = CommandRecognizer(mock.MockRecognizer([text])).handle(utt())
     assert r.event is None and r.text == text and not r.ignored
 
 
 def test_first_command_in_utterance_wins():
-    r = CommandRecognizer(mock.MockRecognizer(["<UNK> 멈춰 출발"])).handle(utt())
+    r = CommandRecognizer(mock.MockRecognizer(["어 멈춰 출발"])).handle(utt())
     assert r.event.command == "stop"
 
 
@@ -57,62 +56,64 @@ def test_guard_ignores_without_recognizing():
     assert c.handle(utt()).event.command == "walk"
 
 
-# ── adapter: 가짜 vosk 모듈로 공식 API 사용 방식 확인 ──
-class FakeVosk:
-    def __init__(self):
-        self.created = []
+# ── adapter: 가짜 sherpa-onnx recognizer로 사용 방식 확인 ──
+class FakeSherpa:
+    def __init__(self, text):
+        self.text = text
+        self.streams = []
 
-    def Model(self, path):
-        return SimpleNamespace(path=path)
-
-    def KaldiRecognizer(self, model, rate, grammar=None):
+    def create_stream(self):
         outer = self
 
-        class Rec:
+        class Stream:
             def __init__(self):
-                self.data = b""
-                outer.created.append((rate, grammar, self))
+                self.result = SimpleNamespace(text=outer.text)
+                outer.streams.append(self)
 
-            def SetWords(self, on):
-                self.words = on
+            def accept_waveform(self, rate, samples):
+                self.rate, self.samples = rate, samples
+        return Stream()
 
-            def AcceptWaveform(self, data):
-                self.data += data
-                return True
-
-            def FinalResult(self):
-                return json.dumps({"text": "멈춰", "result": [{"word": "멈춰", "conf": 0.42}]}, ensure_ascii=False)
-        return Rec()
+    def decode_stream(self, stream):
+        stream.decoded = True
 
 
-def test_adapter_grammar_pcm_and_fresh_recognizer(tmp_path):
-    fake = FakeVosk()
-    r = VoskRecognizer(tmp_path, GRAMMAR, vosk_module=fake)
-    audio = np.array([0.0, 0.5, -1.0, 2.0], np.float32)
-    out = r.recognize(audio)
-    r.recognize(audio)
-    assert out.text == "멈춰" and out.words == (("멈춰", 0.42),)
-    rate, grammar, rec = fake.created[0]
-    assert rate == 16000 and json.loads(grammar) == GRAMMAR and rec.words is True
-    assert np.array_equal(np.frombuffer(rec.data, "<i2"), [0, 16383, -32767, 32767])   # 자르고 int16
-    assert len(fake.created) == 2                                  # 발화마다 새 recognizer
+@pytest.mark.parametrize("raw,text", [("출발.", "출발"), ("하나 둘, 셋넷 다섯.", "하나 둘 셋넷 다섯"),
+                                      ("멈춰!", "멈춰"), ("", ""), ("안녕 세요.", "안녕 세요")])
+def test_normalize_punctuation(raw, text):
+    assert normalize(raw) == text
+
+
+def test_adapter_stream_and_normalize():
+    fake = FakeSherpa("도와줘.")
+    r = SenseVoiceRecognizer("unused", recognizer=fake)
+    out = r.recognize(np.array([0.0, 2.0, -3.0], np.float32))
+    st = fake.streams[0]
+    assert out.text == "도와줘" and st.rate == 16000 and st.decoded
+    assert st.samples.dtype == np.float32 and st.samples.max() == 1.0 and st.samples.min() == -1.0
+    r.recognize(np.zeros(10, np.float32))
+    assert len(fake.streams) == 2                                   # 발화마다 새 stream
+
+
+def test_adapter_end_to_end_with_classifier():
+    c = CommandRecognizer(SenseVoiceRecognizer("unused", recognizer=FakeSherpa("출발.")))
+    assert c.handle(utt()).event.command == "walk"                  # 문장부호 정리 후 기존 기준으로 명령
 
 
 def test_adapter_missing_model(tmp_path):
     with pytest.raises(FileNotFoundError):
-        VoskRecognizer(tmp_path / "none", GRAMMAR, vosk_module=FakeVosk())
+        SenseVoiceRecognizer(tmp_path)
 
 
-def test_settings_vosk_path(monkeypatch, tmp_path):
-    monkeypatch.delenv("VOSK_MODEL_PATH", raising=False)
+def test_settings_sense_voice_dir(monkeypatch, tmp_path):
+    monkeypatch.delenv("SENSE_VOICE_MODEL_DIR", raising=False)
     monkeypatch.setenv("PD_DOG_MODEL_DIR", str(tmp_path))
-    assert load_settings().vosk_model_path == tmp_path / "vosk" / "vosk-model-small-ko-0.22"
-    monkeypatch.setenv("VOSK_MODEL_PATH", "k/m")
-    assert load_settings().vosk_model_path == tmp_path / "k" / "m"
+    assert load_settings().sense_voice_model_dir == tmp_path / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+    monkeypatch.setenv("SENSE_VOICE_MODEL_DIR", "k/m")
+    assert load_settings().sense_voice_model_dir == tmp_path / "k" / "m"
 
 
 def test_cli_wav_with_mock_recognizer(tmp_path, capsys):
-    import wave
     p = tmp_path / "a.wav"
     t = np.arange(3 * SR) / SR
     x = np.where((t > 1) & (t < 2), 0.3 * np.sin(2 * np.pi * 200 * t), 0.0)
@@ -126,19 +127,35 @@ def test_cli_wav_with_mock_recognizer(tmp_path, capsys):
     assert rc == 0 and "명령 walk (출발" in capsys.readouterr().out
 
 
-# ── 실제 Vosk 모델 ──
-VOSK_DIR = load_settings().vosk_model_path
+# ── 실제 SenseVoice 모델 ──
+SV_DIR = load_settings().sense_voice_model_dir
 try:
-    import vosk  # noqa: F401
-    HAVE_VOSK = True
+    import sherpa_onnx  # noqa: F401
+    HAVE_SHERPA = True
 except ImportError:
-    HAVE_VOSK = False
-real = pytest.mark.skipif(not (HAVE_VOSK and VOSK_DIR.is_dir()), reason=f"vosk·모델 없음 ({VOSK_DIR}) → 실제 검증 아님")
+    HAVE_SHERPA = False
+real = pytest.mark.skipif(not (HAVE_SHERPA and (SV_DIR / "model.int8.onnx").is_file()),
+                          reason=f"sherpa-onnx·모델 없음 ({SV_DIR}) → 실제 검증 아님")
+
+
+@pytest.fixture(scope="module")
+def sense_voice():
+    return SenseVoiceRecognizer(SV_DIR)
 
 
 @real
-def test_real_vosk_silence_and_noise_are_not_commands():
-    c = CommandRecognizer(VoskRecognizer(VOSK_DIR, GRAMMAR))
+def test_real_sense_voice_official_korean_sample(sense_voice):
+    """모델에 들어 있는 공식 한국어 시험 음성: 한국어로 인식되고 명령은 아님 (광둥어 변형 모델을 잘못 받았으면 실패)."""
+    with wave.open(str(SV_DIR / "test_wavs" / "ko.wav")) as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+    rec = sense_voice.recognize(x)
+    assert "생각을" in rec.text and "편할" in rec.text
+    assert CommandRecognizer(sense_voice).handle(Utterance(0, 4.6, x, "silence", 1, 1)).event is None
+
+
+@real
+def test_real_sense_voice_silence_and_noise_are_not_commands(sense_voice):
+    c = CommandRecognizer(sense_voice)
     silence = Utterance(0, 1, np.zeros(SR, np.float32), "silence", 0, 0)
     noise = Utterance(0, 1, np.random.default_rng(0).normal(0, 0.003, SR).astype(np.float32), "silence", 0, 0)
     assert c.handle(silence).event is None

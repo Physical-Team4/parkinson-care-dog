@@ -173,6 +173,19 @@
   측정형 F4를 지속 발성을 억제하지 않는 마이크로 다시 검증하면 되살릴 수 있다.
 - 함께 고친 문서: CLAUDE.md, pi/CLAUDE.md, [features.md](features.md), [todo.md](todo.md), [hardware.md](hardware.md), [serial-protocol.md](serial-protocol.md).
 
+## D-017 음성 명령 인식을 Vosk에서 SenseVoiceSmall로 바꾼다 (확정, 2026-11-30)
+- 작성: B. 이전 계획([features.md](features.md) "Silero VAD + Vosk 한국어 small")을 바꾼다.
+- 배경 (Pi 5 + AB13X 핀마이크, 5cm 근접 발화, gain 1, 같은 녹음):
+  - Vosk `vosk-model-small-ko-0.22` (+ 명령어 목록·`<UNK>`): 명령 10개 중 **0개**. 원본 출력이 자유 인식까지 거의 모두 빈 문자열,
+    증폭해도 최고 2/10에 비명령 오인식이 생김. Vosk 개발자도 한국어 모델은 2019년 초기 수준이라 정확도가 낮다고 안내 (alphacep/vosk-api Issue 2041).
+  - SenseVoiceSmall (sherpa-onnx, int8 2024-07-17): **9/10**, 비명령("하나 둘 셋 넷 다섯", "안녕하세요", "오늘 날씨 좋네")·손뼉 오인식 0.
+    원본 텍스트 예: "출발.", "도와줘.", "오늘 날씨 좋네." (놓친 1개: "잘게" → "찰게.")
+- **확정**: 음성 명령 인식은 SenseVoiceSmall(`pi/app/adapters/sense_voice.py`)로 한다. 결과의 문장부호만 정리하고, 명령 판정은 명령어와 정확히 같은 단어일 때만.
+  Vosk adapter·설정·`environment.yml`의 vosk는 뺀다 (구현은 Git 기록에 남음). 다른 기능 코드는 Vosk를 쓰지 않는다.
+- 범위: 핀마이크 **근접 발화** 기준. 원거리 인식은 마이크 하드웨어 선정과 관련된 별도 확장 과제.
+- 비용: 메모리 약 +485MB, 발화당 약 75ms (Pi 5). 비전 모델과 동시 실행 부담은 통합 때 확인.
+- 설치·모델·SHA256·라이선스: [setup.md](setup.md#sensevoicesmall-음성-명령-모델-음성-phase-5-b-2026-11-30).
+
 ## DB 적용 기록
 Supabase에 마이그레이션을 적용하면 여기에 남긴다.
 

@@ -361,3 +361,18 @@ Hailo용 `.hef`는 hailo8l 대상만 ([2-3-1](#2-3-1-ai-hat-13t--hailo-8l)).
   sha256sum ~/pd-dog-models/samples/silero_test.wav   # 89f17d9c94c4b31eb320f424628bcbc920abaddbee6e2760fd868bfb1d9a2e47
   ```
 - 확인: `python -m pi.scripts.vad_check --wav ~/pd-dog-models/samples/silero_test.wav` (파일), `python -m pi.scripts.vad_check --device AB13X` (마이크). 음성 저장 없음.
+
+### SenseVoiceSmall 음성 명령 모델 (음성 Phase 5, B, 2026-11-30)
+- 실행: `sherpa-onnx==2.0.1` (Apache-2.0, 2026-10-26 버전). 새로 설치되는 것은 `sherpa-onnx`·`sherpa-onnx-core`뿐, NumPy·onnxruntime 그대로.
+  Pi는 환경 전체 update 없이 `pip install sherpa-onnx==2.0.1`만 (`--prune` 금지).
+- 모델: `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17` (FunAudioLLM/SenseVoice 변환, 약 230MB).
+  가중치 라이선스는 **FunASR Model License** (사용·수정·공유 가능, 출처와 모델 이름 표기). 코드(SenseVoice)는 MIT.
+  ```bash
+  cd ~/pd-dog-models && curl -sSfL -O     https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+  sha256sum sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2   # 7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e
+  tar xjf sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2 && rm sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+  sha256sum sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx   # c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51
+  ```
+- **주의**: 이름이 비슷한 `...-int8-2025-09-09`는 광둥어로 미세조정한 다른 모델이다 (한국어를 지정해도 광둥어로 판정). 받지 말 것.
+- 자원 (Pi 5, 측정 2026-11-30): 모델 로드 1.8초, 메모리(RSS) 약 +485MB, 발화당 인식 평균 75ms (최대 130ms).
+- 확인: `python -m pi.scripts.vad_check --device AB13X --gain 1 --threshold 0.4 --neg-threshold 0.3 --min-speech-ms 150 --asr` (음성 저장 없음).
