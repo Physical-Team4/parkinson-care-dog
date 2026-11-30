@@ -90,9 +90,9 @@ class F4Config:
     offset_margin_db: float = 6.0      # 장비별 (F4_OFFSET_MARGIN_DB)
     confirm_s: float = 0.3             # 시작·끝 확인 시간 (짧은 소리·짧은 끊김 무시)
     min_attempt_s: float = 1.0         # 이보다 짧은 소리는 시도로 안 침 (기침·박수)
-    max_trial_s: float = 40.0          # 한 시도 최대 (노인 MPT 21–23초 + 여유). 넘으면 그 시점에 끝
+    max_trial_s: float = 40.0          # 한 시도 최대 (노인 MPT 21–23초 + 여유). 넘으면 그 시점에 끝 (F4_MAX_TRIAL_S)
     onset_wait_s: float = 10.0         # 시도 안내 뒤 이 시간 안에 시작하지 않으면 '시도 없음'
-    rest_s: float = 5.0                # 시도 사이 쉬는 시간 (입력은 읽어서 버림)
+    rest_s: float = 5.0                # 시도 사이 쉬는 시간, 입력은 읽어서 버림 (F4_REST_S)
     warmup_s: float = 0.5              # 연결(재연결) 직후 버리는 시간 (PR #56 10-1 연결 직후 신호 튐)
     noise_floor_s: float = 2.0         # 세션 시작 때 바닥 잡음 측정 (중앙값)
     stability_trim_s: float = 0.5      # 안정성 계산 때 발성 앞뒤에서 빼는 시간 (시작·끝 음량 변화)
@@ -101,6 +101,8 @@ class F4Config:
     read_timeout_s: float = 0.2
 
     def __post_init__(self) -> None:
+        if self.rest_s < 0:
+            raise ValueError("rest_s는 0 이상")
         if self.trials < 1:
             raise ValueError("trials는 1 이상")
         if self.target_duration_s <= 0 or self.min_attempt_s <= 0:
@@ -113,6 +115,7 @@ class F4Config:
     @classmethod
     def from_settings(cls, s: Any, **overrides: Any) -> F4Config:
         kw: dict[str, Any] = {"target_duration_s": s.f4_target_duration_s, "trials": s.f4_trials_per_session,
+                              "rest_s": s.f4_rest_s, "max_trial_s": s.f4_max_trial_s,
                               "onset_margin_db": s.f4_onset_margin_db, "offset_margin_db": s.f4_offset_margin_db}
         kw.update({k: v for k, v in overrides.items() if v is not None})
         return cls(**kw)

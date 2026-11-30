@@ -279,15 +279,36 @@ def test_settings_from_env(monkeypatch):
     monkeypatch.setenv("F4_TRIALS_PER_SESSION", "5")
     monkeypatch.setenv("F4_ONSET_MARGIN_DB", "5")
     monkeypatch.setenv("F4_OFFSET_MARGIN_DB", "3")
+    monkeypatch.setenv("F4_REST_S", "10")
+    monkeypatch.setenv("F4_MAX_TRIAL_S", "30")
     cfg = F4Config.from_settings(load_settings())
     assert (cfg.target_duration_s, cfg.trials, cfg.onset_margin_db, cfg.offset_margin_db) == (7, 5, 5, 3)
+    assert (cfg.rest_s, cfg.max_trial_s) == (10, 30)
 
 
 def test_settings_defaults(monkeypatch):
-    for k in ("F4_TARGET_DURATION_S", "F4_TRIALS_PER_SESSION", "F4_ONSET_MARGIN_DB", "F4_OFFSET_MARGIN_DB"):
+    for k in ("F4_TARGET_DURATION_S", "F4_TRIALS_PER_SESSION", "F4_ONSET_MARGIN_DB", "F4_OFFSET_MARGIN_DB",
+              "F4_REST_S", "F4_MAX_TRIAL_S"):
         monkeypatch.setenv(k, "")
     cfg = F4Config.from_settings(load_settings(), trials=2)
     assert (cfg.target_duration_s, cfg.trials, cfg.onset_margin_db, cfg.offset_margin_db) == (5, 2, 10, 6)
+    assert (cfg.rest_s, cfg.max_trial_s) == (5, 40)
+
+
+def test_invalid_rest_and_max_trial_rejected():
+    with pytest.raises(ValueError):
+        F4Config(rest_s=-1)
+    with pytest.raises(ValueError):
+        F4Config(max_trial_s=3)          # 시간 목표(5초)보다 짧음
+
+
+def test_rest_setting_changes_next_trial_timing():
+    """쉬는 시간을 0으로 하면 시도 2가 더 일찍 시작해 같은 발성을 잡는다."""
+    segs = [(T1 + 1, T1 + 7), (T1 + 8, T1 + 14)]
+    r = session(segs, cfg=F4Config(trials=2, rest_s=0))[0].run()
+    assert [t.status for t in r.trials] == [f4.MEASURED, f4.MEASURED]
+    r = session(segs, cfg=F4Config(trials=2, rest_s=10))[0].run()
+    assert r.trials[1].status == f4.NO_ATTEMPT
 
 
 # ── 개발용 CLI ──

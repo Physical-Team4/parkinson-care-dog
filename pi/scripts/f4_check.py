@@ -76,14 +76,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", type=float, help="시간 목표 초 (기본: .env F4_TARGET_DURATION_S, 없으면 5)")
     ap.add_argument("--onset-margin", type=float, help="바닥 잡음 + 몇 dB부터 발성 시작 (기본: .env, 없으면 10)")
     ap.add_argument("--offset-margin", type=float, help="바닥 잡음 + 몇 dB 아래면 발성 끝 (기본: .env, 없으면 6)")
-    ap.add_argument("--rest", type=float, help="시도 사이 쉬는 시간 초 (기본 5)")
+    ap.add_argument("--rest", type=float, help="시도 사이 쉬는 시간 초 (기본: .env F4_REST_S, 없으면 5)")
+    ap.add_argument("--max-trial", type=float, help="한 시도 최대 측정 초 (기본: .env F4_MAX_TRIAL_S, 없으면 40)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     s = load_settings()
     cfg = F4Config.from_settings(s, trials=args.trials, target_duration_s=args.target,
                                  onset_margin_db=args.onset_margin, offset_margin_db=args.offset_margin,
-                                 rest_s=args.rest)
+                                 rest_s=args.rest, max_trial_s=args.max_trial)
     mic = UsbMicrophone.from_settings(s, device=args.device, gain=args.gain, sample_rate=args.rate)
     if mic is None:
         print("장치를 정하세요: --device AB13X 또는 .env MIC_DEVICE (목록: python -m pi.scripts.voice_check --list)",
