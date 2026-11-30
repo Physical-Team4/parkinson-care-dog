@@ -10,6 +10,7 @@ import time
 from pi.app.adapters import mock
 from pi.app.config import Settings, load_settings
 from pi.app.controllers.robot_controller import RobotController
+from pi.app.controllers.vision_controller import build_vision
 from pi.app.models.outbox import Outbox
 from pi.app.services.medication_sync import MedicationSync
 from pi.app.services.power import BatteryPolicy, PowerGuard
@@ -53,12 +54,15 @@ def build(settings: Settings):
                            settings.pi_battery_shutdown_pct, settings.pi_shutdown_confirm_checks,
                            settings.pi_shutdown_on_power_loss)
     guard = PowerGuard(power, esp32, sync, host, policy, ctrl.next_id)
-    return esp32, ctrl, guard, settings_sync
+    vision = build_vision(settings, sync, remote, settings.mock_hardware)   # 못 쓰면 None (경고, 앱은 계속)
+    return esp32, ctrl, guard, settings_sync, vision
 
 
 def run(settings: Settings, max_seconds: float | None = None) -> None:
-    esp32, ctrl, guard, settings_sync = build(settings)
+    esp32, ctrl, guard, settings_sync, vision = build(settings)
     started = last_hb = last_status = last_flush = last_power = last_med = time.monotonic()
+    if vision is not None:
+        vision.start()
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
             now = time.monotonic()
@@ -84,9 +88,12 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
             msg = esp32.read_message(timeout_s=0.05)
             if msg is not None:
                 ctrl.handle_esp32_message(msg)
-            # TODO(A): 비전 루프 — pose를 remote.broadcast(settings.pose_topic, "pose", ...)로 0.4초마다
+            if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
+                vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())
             # TODO(B): 음성 루프 (음성 복약 확인은 ctrl.medication + sm.med_ack)
     finally:
+        if vision is not None:
+            vision.stop()
         esp32.close()
 
 

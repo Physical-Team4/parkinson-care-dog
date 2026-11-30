@@ -196,6 +196,11 @@ class Settings:
     status_interval_s: float = 2.0
     pose_interval_s: float = 0.4
     pose_topic: str = "robot:pose"
+    # 비전 루프 (pi/main.py → controllers/vision_controller.py). false면 카메라·Hailo를 열지 않음 (.env VISION_ENABLED)
+    vision_enabled: bool = True
+    # 자세 Realtime Broadcast (0.4초). Broadcast 메시지 수가 무료 한도를 넘을 수 있어 끌 수 있게 (.env POSE_BROADCAST,
+    # docs/todo.md "포즈 Broadcast 메시지 수"). 꺼도 낙상·무움직임 알람은 그대로 감
+    pose_broadcast: bool = True
     # ESP32 status가 이 시간 넘게 없으면 esp32_ok=false (docs/serial-protocol.md)
     esp32_status_timeout_s: float = 3.0
     heartbeat_interval_s: float = 1.0
@@ -236,6 +241,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_focal_px=_opt_float(env.get("CAMERA_FOCAL_PX")),
         camera_hflip=_bool(env.get("CAMERA_HFLIP"), default=False),
         camera_vflip=_bool(env.get("CAMERA_VFLIP"), default=False),
+        vision_enabled=_bool(env.get("VISION_ENABLED"), default=True),
+        pose_broadcast=_bool(env.get("POSE_BROADCAST"), default=True),
         mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
         mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),
         mic_gain=_float(env.get("MIC_GAIN"), 1.0),
