@@ -10,7 +10,7 @@
 | settings 키 이름 | 원래 명세의 JSON 키 확인 필요. 지금은 DB 컬럼 이름(`medication_times`, `target_bpm`, `target_db`, `follow_limit_cm`) 가정 | `fetch_settings()`, 대시보드 |
 | 알림 합침 기준 | 제안: 같은 source 최근 알람의 `occurred_at`부터 창 안이면 합침. 낙상류는 확인 안 된 알람에만, "N분에 1번"류는 확인된 알람에도 | `report_alert()` |
 | 과열·연결 끊김 알람 심각도 | 임시 warning, 재알림 5분 (`alert_rules.provisional=true`). 연결 끊김은 006부터 기준 30초(`after_seconds`)·끊김 구간당 1건 (2026-11-30) | `alert_rules` 값만 수정 |
-| 006 클라우드 적용 | `db/migrations/006_disconnect_episode.sql` 작성·PGlite(PostgreSQL WASM)로 검증 (2026-11-30). **클라우드 `pd-dog`에 아직 적용 안 함** → D가 SQL Editor로 적용 후 [decisions.md](decisions.md) "DB 적용 기록"에 남기기. 적용 전에도 대시보드는 동작 (age_seconds 없으면 PC 시계로 계산) | 연결 끊김 오알람·중복 |
+| 006 실기기 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-30, [decisions.md](decisions.md) DB 적용 기록). 남은 것: Pi 연결 상태로 장시간 오알람 0건, 앱 정지 30초 뒤 1건만 생기는지 실기기 확인. 예전 규칙으로 쌓인 `disconnected` 알람 1012건(미확인 83) 정리 여부 | 연결 끊김 오알람·중복 |
 | 대시보드→로봇 명령 통로 | 없음 (리듬 큐잉 시작/정지, F4 안내 시작). 제안 초안 [proposals/2026-11-30-robot-commands.md](proposals/2026-11-30-robot-commands.md) (`robot_commands` 표 + Pi 조회). 마이그레이션·Pi 연결은 B·C 합의 후 | 대시보드 원격 버튼 (지금 "미연동") |
 | F5 인식 성공률 정의 | 지금은 `accepted / 전체 시도`. 정답 화자를 모르므로 오인식 미반영 → B와 합의 | `daily_speaker` |
 

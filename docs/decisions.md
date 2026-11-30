@@ -155,3 +155,4 @@ Supabase에 마이그레이션을 적용하면 여기에 남긴다.
 |---|---|---|---|
 | 2026-11-26 | 001~004 | D (Claude Code, Supabase MCP) | 클라우드 프로젝트 `pd-dog` (서울 ap-northeast-2, 무료 플랜) 새로 생성. 004는 Realtime 초기화(첫 클라이언트 접속) 뒤에 적용해야 `realtime.messages`가 있음. 테스트 계정 1개(care_team guardian)·테스트 데이터 있음 → [dashboard/progress.md](../dashboard/progress.md) |
 | 2026-11-27 | 005 | D (Claude Code, Supabase MCP) | `mark_medication_missed()` — 확인된 복약을 missed로 덮지 않게. 적용 후 rollback 트랜잭션으로 확인 (confirmed 유지·pending→missed·anon/authenticated 실행 불가) |
+| 2026-11-30 | 006 | D (Claude Code, Supabase MCP) | 연결 끊김 알람 기준 30초(`alert_rules.after_seconds`)·끊김 구간당 1건, `robot_latest.age_seconds`. 적용 후 확인: 열 순서 유지, authenticated 뷰 읽기 가능·검사 함수 실행 불가, pg_cron 정상. 적용 전 `disconnected` 알람 누적 1012건(미확인 83) — 지우지 않음 |
