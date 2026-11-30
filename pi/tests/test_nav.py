@@ -171,3 +171,140 @@ def test_coast_keeps_last_move_then_holds():
     s = a.step([], 0.6)
     assert (s.action, s.stride, s.angle) == ("move", first.stride, first.angle) and "coast_s" in s.info
     assert a.step([], 1.2).action == "hold"                 # coast_s 넘음 → 명령 없음 (ESP32 ttl로 정지)
+
+
+def test_align_turns_in_place_with_fixed_angle():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, align_stride_mm=0, align_turn_deg=30), 1)
+    s = a.step([mk(cx=0.7)], 0.0)
+    assert (s.stride, s.angle) == (0, -30)                  # 오른쪽에 있음 → 제자리에서 오른쪽(-)으로
+    assert a.step([mk(cx=0.3)], 0.2).angle == 30
+    s = a.step([mk(cx=0.52)], 0.4)
+    assert s.stride == CFG.stride_mm and abs(s.angle) <= 5  # 가운데로 오면 직진
+
+
+def test_run_prints_esp32_reject_once():
+    class AckLink(PrintLink):
+        def __init__(self):
+            super().__init__()
+            self.inbox = []
+
+        def send(self, line):
+            super().send(line)
+            m = sm.decode(line)
+            if m.get("t") == "nav_move":
+                self.inbox.append({"t": "ack", "id": m["id"], "ok": False, "err": "obstacle"})
+
+        def read_message(self, timeout_s):
+            return self.inbox.pop(0) if self.inbox else None
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 10), AckLink(), MarkerApproach(CFG, 1), hz=5,
+        ttl_ms=600, max_s=2, clock=lambda: t[0], sleep=sleep, out=out.append)
+    assert sum("obstacle" in str(x) for x in out) == 1
+
+
+def test_search_turns_in_place_until_found_then_approaches():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, search_turn_deg=30, search_s=45), 1)
+    assert a.step([], 0.0).action == "hold"                       # 처음 1.5초는 보기만
+    s = a.step([], 2.0)
+    assert (s.action, s.stride, s.angle) == ("move", 0, 30)      # 처음엔 왼쪽(+)으로 제자리 회전
+    assert "search_s" in s.info
+    assert a.step([mk(cx=0.5)], 3.0).action == "move" and a.step([mk(cx=0.5)], 3.0).stride == CFG.stride_mm
+    a.step([mk(cx=0.8)], 4.0)                                     # 오른쪽에서 마지막으로 봄
+    s = a.step([], 6.0)
+    assert (s.stride, s.angle) == (0, -30)                       # 놓친 쪽(오른쪽)으로 찾기
+    assert a.step([], 6.0 + 46).action == "lost"                 # 한 바퀴 넘게 못 찾음
+
+
+def test_explore_scan_walk_avoid_cycle():
+    import dataclasses
+    cfg = dataclasses.replace(CFG, search_turn_deg=30, search_s=40, explore_walk_s=8, explore_avoid_s=10,
+                              explore_s=180, back_s=2, clear_cm=30)
+    a = MarkerApproach(cfg, 1)
+    a.step([], 0.0)
+    s = a.step([], 2.0)
+    assert s.info["search"] == "scan" and (s.stride, s.angle) == (0, 30)        # 둘러보기
+    # 둘러보는 동안 앞 거리: 대부분 벽(40cm), 29~31초째만 트임(52 ≈ 초음파 한계), 6553.5(측정 실패)는 버림
+    for k in range(1, 40):
+        cm = 52.0 if 29 <= k <= 31 else (6553.5 if k == 10 else 40.0)
+        a.on_ack(cm, 2.0 + k)
+    s = a.step([], 43.0)
+    # 트인 구간 29~31초의 가운데 30초 → 반 바퀴(20초)보다 멀어 반대로 10초 돌아감
+    assert s.info["search"] == "face" and (s.stride, s.angle) == (0, -30) and s.info["open_at_s"] == 30
+    assert a.step([], 52.5).info["search"] == "face"
+    s = a.step([], 53.5)
+    assert s.info["search"] == "walk" and (s.stride, s.angle) == (CFG.stride_mm, 0)   # 트인 쪽으로 걷기
+    a.on_reject("obstacle", 55.0)
+    s = a.step([], 55.2)
+    assert s.info["maneuver"] == "back" and s.stride == -CFG.stride_mm          # 장애물 → 먼저 뒤로
+    s = a.step([], 57.5)
+    assert s.info["maneuver"] == "avoid" and s.stride == 0                      # 그다음 돌기
+    first = s.angle
+    assert a.step([], 68.0).info["search"] == "walk"                            # 10초 돈 뒤 다시 걷기
+    a.on_reject("obstacle", 69.0)
+    a.step([], 69.2)
+    assert a.step([], 71.5).angle == -first                                     # 다음 장애물은 반대쪽으로
+    assert a.step([], 82.0).info["search"] == "walk"
+    a.on_ack(20.0, 89.0)                                                        # 벽 가까이에서 걷기 끝
+    s = a.step([], 90.5)
+    assert s.info.get("maneuver") == "back"                                     # 둘러보기 전에 먼저 뒤로
+    a.on_ack(45.0, 92.0)
+    assert a.step([], 93.0).info["search"] == "scan"
+    assert a.step([mk(cx=0.5)], 95.0).info.get("search") is None              # 찾으면 다가가기
+    a.step([], 97.0)
+    assert a.step([], 97.0 + 181).action == "lost"                             # 다시 찾기 3분 초과
+
+
+def test_blocked_while_approaching_marker_detours():
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4)
+    a = MarkerApproach(cfg, 1)
+    assert a.step([mk(cx=0.5, side=120)], 0.0).stride == CFG.stride_mm
+    a.on_reject("obstacle", 0.1)
+    names = [a.step([mk(cx=0.5, side=120)], t).info.get("maneuver") for t in (0.2, 3.0, 13.5, 17.6)]
+    assert names == ["back", "avoid", "detour", None]                          # 뒤로 → 돌기 → 돌아가기 → 다시 마커로
+
+
+def test_explore_without_distance_picks_random_direction():
+    import dataclasses
+    cfg = dataclasses.replace(CFG, search_turn_deg=30, search_s=40, explore_walk_s=8)
+    a = MarkerApproach(cfg, 1, rng_seed=1)
+    a.step([], 0.0)
+    a.step([], 2.0)
+    s = a.step([], 43.0)                                                       # 예전 ESP32: front_cm 없음
+    assert s.info["search"] == "face" and s.stride == 0 and 0 < a._phase_s <= 20
+
+
+def test_run_passes_obstacle_to_approach():
+    class Rec(MarkerApproach):
+        got = []
+
+        def on_reject(self, err, now):
+            self.got.append(err)
+
+    class AckLink(PrintLink):
+        def __init__(self):
+            super().__init__()
+            self.inbox = []
+
+        def send(self, line):
+            super().send(line)
+            m = sm.decode(line)
+            if m.get("t") == "nav_move":
+                self.inbox.append({"t": "ack", "id": m["id"], "ok": False, "err": "obstacle"})
+
+        def read_message(self, timeout_s):
+            return self.inbox.pop(0) if self.inbox else None
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    a = Rec(CFG, 1)
+    run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 5), AckLink(), a, hz=5, ttl_ms=600, max_s=1,
+        clock=lambda: t[0], sleep=sleep, out=lambda _: None)
+    assert "obstacle" in a.got

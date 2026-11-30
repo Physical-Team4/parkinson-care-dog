@@ -94,4 +94,7 @@ GAIT_STOP_POSE_DELAY_MS = 1000  # 정지 후 기본 자세로 돌아가기까지
 NAV_STRIDE_LIMIT_MM = 100   # move() 보폭 범위 (위키: -100~100 mm). 넘으면 잘라서 씀
 NAV_ANGLE_LIMIT_DEG = 30    # move() 각도 범위 (위키: -30~30°, 양수 = 왼쪽)
 NAV_TTL_MAX_MS = 1500       # ttl_ms 상한. Pi가 이 안에 다시 안 보내면 스스로 멈춤
-NAV_STOP_CM = None          # TODO(A, M0): 앞 초음파 정지 거리. 단위·범위 실측 전이라 끔 (None)
+NAV_STOP_CM = 25            # 앞으로 걸을 때 초음파가 이 cm 안이면 정지·거절 ("obstacle"). None이면 끔.
+                            # M0 1차(2026-11-30 A): 단위 cm, 20cm에 21.0. 30cm·낮은 장애물은 재측정 필요 (docs/navigation.md §11)
+SONAR_READ_MS = 100         # 초음파 읽는 간격 (이동 중에만)
+SONAR_NEAR_COUNT = 2        # 연속 이 횟수만큼 가까우면 장애물 (한 번 튀는 값 무시)

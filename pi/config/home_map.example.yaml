@@ -1,0 +1,19 @@
+# 집 지도 예시 (docs/navigation.md §5). 실제 집 지도는 Pi 로컬에만: ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
+# 마커는 ArUco DICT_4X4_50 번호. 벽 아래쪽, 로봇 카메라 높이(약 15cm)에 붙인다.
+# 시험: python -m pi.scripts.nav_approach --map pi/config/home_map.example.yaml --to bedroom --dry-run
+markers:
+  1:  {name: 거실 입구, room: living}
+  2:  {name: 복도}
+  3:  {name: 안방 입구, room: bedroom}
+  4:  {name: 부엌 입구, room: kitchen}
+  10: {name: 잠자리, type: sleep_spot, room: bedroom}
+edges:                    # 이어진 길목 (양방향). turn: from 마커에 도착한 뒤 to 마커를 찾으려면 어느 쪽으로 돌지 (left/right, 선택)
+  - {from: 1, to: 2, turn: right, back_turn: left}   # back_turn: 반대로 갈 때(2 → 1) 힌트 (선택)
+  - {from: 2, to: 3, turn: left}
+  - {from: 2, to: 4, turn: right}
+  - {from: 3, to: 10}
+rooms:                    # 목적지 이름 → 도착 기준 마커
+  living: 1
+  bedroom: 3
+  kitchen: 4
+  bed: 10

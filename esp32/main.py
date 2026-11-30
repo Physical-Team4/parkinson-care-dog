@@ -9,6 +9,7 @@ from drivers.buzzer import Buzzer
 from drivers.eyes import Eyes
 from drivers.laser import Laser
 from drivers.mp3 import Mp3
+from drivers.sonar import Sonar
 from services.gait import Gait
 from services.rhythm import Rhythm
 from services.medication import Medication
@@ -30,7 +31,7 @@ def main():
     touch = Touch(medication, mp3, eyes, buzzer)
     battery = Battery(log)
     tilt = Tilt(log)
-    nav = Nav(gait, rhythm, hb, tilt)
+    nav = Nav(gait, rhythm, hb, tilt, Sonar(eyes.dev))
     serial = SerialCommands(hb, rhythm, medication, mp3, buzzer, nav)
 
     last_status = 0

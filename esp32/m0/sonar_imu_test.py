@@ -12,11 +12,11 @@
 import time
 import Hiwonder_IIC
 
-STEPS_CM = [20, 50, 100, 150, 200, 300]
+STEPS_CM = [20, 30, 50, 100, 150, 200]
 SAMPLES = 20
 SAMPLE_GAP_S = 0.08
-PLACE_S = 8        # time to move the board between steps
-IMU_S = 15
+PLACE_S = 15       # time to move the board between steps (8 s was too short on 2026-11-30: readings lagged one step)
+IMU_S = 0          # 0 = skip. Tilt thresholds already measured by D (esp32/config.py, 2026-11-27)
 
 
 def log(text):
@@ -60,7 +60,8 @@ measure(sonar, "low obstacle 30cm")
 wait(PLACE_S, "remove everything in front (open space)")
 measure(sonar, "nothing")
 
-log("IMU: tilt the robot by hand sideways and forward for %d s" % IMU_S)
+if IMU_S:
+    log("IMU: tilt the robot by hand sideways and forward for %d s" % IMU_S)
 try:
     imu = Hiwonder_IIC.MPU()
     end = time.time() + IMU_S

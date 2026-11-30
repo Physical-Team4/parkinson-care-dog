@@ -204,16 +204,28 @@ class Settings:
     # ── 로봇 이동: 마커 하나로 다가가기 (services/nav/approach.py, scripts/nav_approach.py). ⚠️ 전부 임시값 ──
     nav_hz: float = 5.0                 # nav_move 다시 보내는 주기
     nav_ttl_ms: int = 600               # 이 안에 다음 명령이 없으면 ESP32가 스스로 정지
-    nav_stride_mm: int = 40             # 마커가 가운데일 때 보폭 (천천히)
-    nav_align_stride_mm: int = 15       # 마커가 옆에 있을 때 보폭 (돌면서 조금씩. move(0, 각도) 제자리 회전은 M0 확인 전)
+    nav_stride_mm: int = 40             # 마커가 가운데일 때 보폭. M0(2026-11-30): 25 ≈ 3cm/s, 40 ≈ 6cm/s. 흔들리면 --stride 25
+    nav_align_stride_mm: int = 0        # 마커가 옆에 있을 때 보폭. M0: move(0, ±30) ≈ 9°/s 거의 제자리 회전 → 0
+    nav_align_turn_deg: float | None = 30.0   # 정렬 중 고정 회전 각도 (None이면 아래 gain 비례)
     nav_turn_gain_deg: float = 60.0     # 각도 = -gain × (마커 가로 위치 - 0.5). 오른쪽에 있으면 오른쪽(-)으로
-    nav_align_tol: float = 0.12         # 가로 위치가 가운데에서 이만큼 밖이면 보폭 15, 절반 안으로 오면 다시 40
+    nav_align_tol: float = 0.12         # 가로 위치가 가운데에서 이만큼 밖이면 정렬(제자리 회전), 절반 안으로 오면 다시 직진
     nav_coast_s: float = 0.0            # 마커를 잠깐 못 봐도 이 시간까지 직전 명령으로 계속 걷기. 1.0은 더 튀어서 끔 (2026-11-30 실기기)
     nav_angle_step_deg: int = 5        # 각도를 5° 단위로 (0.2초마다 1°씩 바뀌면 걸음이 흔들림, 2026-11-30 실기기)
     nav_stop_side_px: float = 200.0     # 마커 한 변이 이 px 이상이면 도착 (15cm 마커 약 60cm, B 측정 기준 추정)
     nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
     nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
-    nav_find_s: float = 10.0            # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
+    nav_search_turn_deg: float | None = 30.0   # 마커를 1.5초 못 보면 제자리에서 이 각도로 돌며 찾기 (마지막으로 본 쪽으로). None = 끔
+    nav_search_s: float = 40.0          # 한 번 둘러보기(제자리 회전) 시간 (M0: 약 9°/s → 40초 ≈ 한 바퀴)
+    nav_explore_walk_s: float = 15.0    # 둘러봐도 없으면 앞으로 걷는 최대 시간 (보폭 40 ≈ 6cm/s → 약 90cm). 막히면 그 전에 뒤로·돌기. 0이면 걷지 않음
+                                        # 2026-12-01: 8초는 3분에 1.5m밖에 못 감 → 15초
+    nav_explore_avoid_s: float = 10.0   # 걷다가 앞 25cm 장애물이면 제자리 회전 시간 (≈ 90°) 후 다시 걷기
+    nav_explore_s: float = 180.0        # 찾기 전체 시간 제한 (3분). 못 찾으면 멈춤
+    # 막혔을 때 (2026-12-01 실기기: 벽에 붙어 제자리 회전하다 부딪힘, 마커로 가다 막히면 40초 넘게 제자리)
+    nav_back_s: float = 2.0             # 앞 25cm 장애물이면 먼저 뒤로 걷기 (보폭 40 ≈ 12cm). 뒤에는 센서 없음
+    nav_detour_s: float = 4.0           # 마커로 가다 막히면: 뒤로 → 약 90° 돌기 → 이만큼 앞으로 (≈ 24cm) → 다시 마커 쪽
+    nav_clear_cm: float | None = 30.0   # 둘러보기(제자리 회전) 전 앞이 이보다 가까우면 먼저 뒤로
+    nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
+    nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 
     # 주기 (docs/api.md)
     status_interval_s: float = 2.0
@@ -273,6 +285,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         esp32_serial_baud=_int(env.get("ESP32_SERIAL_BAUD"), 115200),
         queue_path=Path(env.get("PD_DOG_QUEUE_PATH") or data_dir / "outbox.db"),
         log_dir=Path(env.get("PD_DOG_LOG_DIR") or data_dir / "logs"),
+        nav_home_map=Path(env.get("NAV_HOME_MAP") or data_dir / "home_map.yaml"),
         model_dir=model_dir,
         pose_hef=pose_hef,
         marker_size_cm=_opt_float(env.get("MARKER_SIZE_CM")),

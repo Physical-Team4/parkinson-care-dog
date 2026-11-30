@@ -12,8 +12,10 @@ import time
 from HW_MechDog import MechDog
 
 RUN_S = 5          # seconds per motion
-PAUSE_S = 10       # time to measure and re-align between motions
+PAUSE_S = 20       # time to measure and re-align between motions
 CANDIDATES = [     # (stride_mm, angle_deg, note)
+    (25, 0, "straight, nav stride 25: distance (cm) -> speed; seconds until legs start?"),
+    (40, 0, "straight, nav stride 40: distance (cm) -> speed"),
     (0, 30, "stride 0, left"),
     (0, -30, "stride 0, right"),
     (1, 30, "stride 1mm (almost stepping in place), left"),
