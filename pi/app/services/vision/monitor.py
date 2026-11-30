@@ -112,7 +112,8 @@ class VisionMonitor:
     def from_settings(cls, s, sync: SyncService, clock: Callable[[], datetime] = _utcnow,
                       local_time: Callable[[], time] = _local_time) -> VisionMonitor:
         aspect = s.camera_width / s.camera_height
-        tracker = PersonTracker(s.track_iou_min, s.track_center_max_ratio, s.vision_lost_tolerance_s, aspect)
+        tracker = PersonTracker(s.track_iou_min, s.track_center_max_ratio, s.vision_lost_tolerance_s, aspect,
+                                s.track_confirm_s, s.track_fallback_max_area_ratio)
         return cls(FallConfig.from_settings(s), NoMotionDetector(NoMotionConfig.from_settings(s), aspect),
                    sync, s.vision_kpt_min_conf, aspect, s.robot_moving_modes, tracker,
                    s.no_motion_pause_multi, clock, s.sleep_marker_ids, s.sleep_hours,
@@ -219,6 +220,7 @@ class VisionMonitor:
 
         results: list[tuple[Track, PoseFeatures | None, FallUpdate, FallDetector]] = []
         spots: dict[int, bool] = {}
+        alarms: list[tuple[int, object]] = []
         for tid, t in self.tracker.tracks.items():
             det = self.detectors[tid]
             feats = extract(t.person, self.kpt_min_conf, self.frame_aspect) if t.seen_now else None
@@ -226,11 +228,15 @@ class VisionMonitor:
             fu = det.update(feats, now_s, spots[tid])
             results.append((t, feats, fu, det))
             if fu.alarm:
-                a = fu.alarm
-                log.warning("F6 낙상 알람 (사람 %d) %s conf=%.2f %s", tid, a.path, a.confidence, a.detail)
-                detail = {**a.detail, "track": tid, "people": len(visible)}
-                self.sync.submit(AlertReport("camera", self._occurred_at(now_s, a.event_s),
-                                             confidence=a.confidence, detail=detail).to_op())
+                alarms.append((tid, fu.alarm))
+        # 사람 수 = 지금 보이면서 자세 판정이 되는 사람 (어깨·엉덩이가 안 보이는 화면 끝 조각·물건 조각은 빼서
+        # F7이 "여러 명"으로 멈추지 않게. 집 시험 2026-11-29: 왼쪽 끝 가는 박스가 2분 넘게 계속 "판정 불가"로 잡힘)
+        n_people = sum(1 for t, _, fu, _ in results if t.seen_now and fu.state != "none")
+        for tid, a in alarms:
+            log.warning("F6 낙상 알람 (사람 %d) %s conf=%.2f %s", tid, a.path, a.confidence, a.detail)
+            detail = {**a.detail, "track": tid, "people": n_people}
+            self.sync.submit(AlertReport("camera", self._occurred_at(now_s, a.event_s),
+                                         confidence=a.confidence, detail=detail).to_op())
         self._update_sleep(now_s)
 
         focus = self._pick_focus(results)
@@ -239,7 +245,7 @@ class VisionMonitor:
                                    spots[t.track_id])
                        for t, _, fu, det in results if t.seen_now]
 
-        if self.pause_no_motion_multi and len(visible) >= 2:
+        if self.pause_no_motion_multi and n_people >= 2:
             self.no_motion.reset()            # 다른 사람이 같이 있음 → F7 멈춤
         else:
             feats = focus[1] if focus else None

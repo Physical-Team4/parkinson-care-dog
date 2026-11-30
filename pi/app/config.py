@@ -28,6 +28,10 @@ def _int(value: str | None, default: int) -> int:
     return int(value) if value else default
 
 
+def _float(value: str | None, default: float) -> float:
+    return float(value) if value not in (None, "") else default
+
+
 def _opt_int(value: str | None) -> int | None:
     return int(value) if value not in (None, "") else None
 
@@ -82,6 +86,19 @@ class Settings:
     pi_shutdown_confirm_checks: int = 3     # 연속 N번 확인돼야 종료 (순간 전압 강하 무시)
     power_check_interval_s: float = 5.0
 
+    # ── 마이크 입력 (음성 명령·F4·F5 공통, adapters/microphone.py, docs/setup.md 2-7) ──
+    # 장치 이름 일부(예: AB13X) 또는 PortAudio 번호. 카드 번호는 바뀔 수 있어 이름 권장. None이면 마이크 끔 (경고)
+    mic_device: str | None = None
+    # 입력 샘플레이트. None이면 장치 기본값 (AB13X 48000). 인식용 출력은 항상 16kHz로 변환
+    mic_sample_rate: int | None = None
+    # 인식 경로(speech_16k)에만 쓰는 임시 소프트웨어 증폭. F4 원본(raw)·record()에는 쓰지 않는다.
+    # 기본 1.0 = 끔 (정상 마이크 기준). 장비별 값은 각자 .env에만 (D-014 제안·PR #52, 새 마이크 수령 후 재검증)
+    mic_gain: float = 1.0
+    mic_block_s: float = 0.1                # 덩어리 길이
+    mic_queue_max_s: float = 2.0            # 안 읽힌 입력이 이보다 쌓이면 오래된 것부터 버림 (dropped_frames로 표시)
+    mic_reconnect_interval_s: float = 2.0   # 장치 없음·끊김 → 이 간격으로 다시 열기
+    mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
+
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
     # pose 모델 .hef 경로 (.env POSE_HEF, 상대 경로면 model_dir 기준. 예: hailo8l/yolov8s_pose.hef).
     # 모델은 벤치마크 후 선택(D-010) → 미정이면 None, 비전 기능 끔 (경고).
@@ -115,12 +132,22 @@ class Settings:
     # 여러 사람 추적: 박스 겹침(IoU) ≥ 이 값이면 같은 사람. 아니면 중심 거리/이전 박스 높이 ≤ center_max_ratio
     track_iou_min: float = 0.3
     track_center_max_ratio: float = 0.8
+    # 새로 나타난 사람은 이 시간 동안 연속으로 보여야 인정 (잠깐씩 잡히는 가짜 사람 거르기). 0=바로 인정
+    # 프레임 수가 아니라 시간 → fps가 달라도 같음 (집 시험 30fps에서 0.3초짜리 가짜가 5프레임 기준을 통과함)
+    track_confirm_s: float = 0.5
+    # "한 명뿐이면 그냥 이음"은 박스 넓이가 이 배수 이내일 때만 (서기 0.16x0.82 ↔ 누움 0.77x0.14는 거의 같음,
+    # 화면 끝 조각 0.03x0.18은 사람 박스의 1/25). None=안 봄
+    track_fallback_max_area_ratio: float | None = 4.0
     # 공통: 어깨 1개 이상 + 엉덩이 1개 이상 보여야 판정. 아니면 "판정 불가" (팔만 보이는 경우 등)
     vision_lost_tolerance_s: float = 2.0    # 판정 불가 프레임이 이 시간 이내면 직전 상태 유지
     # F6 자세
     fall_lying_angle_deg: float = 60.0      # 몸통 각도 ≥ 이 값 → 누움 후보
     fall_lying_min_aspect: float | None = 1.0   # 누움은 bbox 가로/세로 ≥ 이 값도 필요 (숙인 자세 제외). None=안 봄
     sit_thigh_max_ratio: float = 0.5        # |무릎y-엉덩이y| / 몸통 길이 < 이 값 → 앉음 (허벅지가 수평)
+    # 카메라와 일직선으로 누움 (낮은 카메라에서 몸통이 짧게·뒤집혀 보여 각도로 못 잡음, 집 시험 2026-11-29 2/2 놓침):
+    # 기준 자세보다 엉덩이가 slow_fall_hip_drop_ratio 이상 내려갔고, 몸통 길이가 기준의 이 비율 미만이거나 뒤집혔고,
+    # bbox가 fall_lying_min_aspect 이상 가로로 넓으면 "누움". None=끔
+    fall_axial_torso_ratio: float | None = 0.5
     # F6 쓰러짐
     fall_descent_window_s: float = 1.0      # 이 시간 안에
     fall_descent_ratio: float = 0.4         # 머리가 (서 있을 때 키의) 이 비율 이상 내려가면 "쓰러지는 중"
@@ -129,6 +156,10 @@ class Settings:
     # F6 느린 낙상 vs 스스로 눕기 (엉덩이 높이). 앉기·서기를 settle_s 이상 유지한 자세가 "기준 자세"
     fall_settle_s: float = 5.0
     fall_onset_max_gap_s: float = 15.0      # 기준 자세 → 누움까지 이 시간 안이어야 "눕는 과정을 봄"
+    # 짧은 기준: settle_s를 못 채웠어도(화면에 막 들어옴) 눕기 직전 short_ref_window_s 동안 앉기·서기를
+    # short_ref_min_s 이상 봤으면 그중 가장 높은 엉덩이를 기준으로 쓴다 (집 시험 2026-11-29: 들어와 바닥에 앉았다 눕기 → 오알람)
+    fall_short_ref_window_s: float = 3.0
+    fall_short_ref_min_s: float = 1.0
     # 기준 자세 대비 엉덩이 하강 / 기준 몸통 길이 ≥ 이 값 → 느린 낙상 (소파에 눕기는 엉덩이 높이가 거의 그대로)
     slow_fall_hip_drop_ratio: float = 0.5
     slow_fall_confirm_s: float = 5.0        # 느린 낙상: 누운 자세가 이만큼 이어지면 알람
@@ -168,6 +199,13 @@ class Settings:
     # ESP32 status가 이 시간 넘게 없으면 esp32_ok=false (docs/serial-protocol.md)
     esp32_status_timeout_s: float = 3.0
     heartbeat_interval_s: float = 1.0
+    # 대시보드 설정 → ESP32 settings (services/settings_sync.py). 시계는 ESP32에 없어서 주기적으로 맞춤
+    settings_poll_interval_s: float = 20.0
+    esp32_clock_sync_interval_s: float = 600.0
+    # F1: ESP32 MED_CONFIRM_TIMEOUT_MS(30분)와 같게. 로봇이 잊은 pending을 이만큼 + 여유 뒤 missed로
+    medication_confirm_timeout_s: float = 1800.0
+    medication_missed_grace_s: float = 120.0
+    medication_check_interval_s: float = 30.0
     # 대기열 재전송
     queue_flush_interval_s: float = 5.0
     queue_max_backoff_s: float = 300.0
@@ -198,6 +236,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_focal_px=_opt_float(env.get("CAMERA_FOCAL_PX")),
         camera_hflip=_bool(env.get("CAMERA_HFLIP"), default=False),
         camera_vflip=_bool(env.get("CAMERA_VFLIP"), default=False),
+        mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
+        mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),
+        mic_gain=_float(env.get("MIC_GAIN"), 1.0),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
     )

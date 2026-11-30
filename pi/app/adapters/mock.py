@@ -3,11 +3,22 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
-from pi.app.adapters.base import Detection, MarkerObs, PersonPose, RemoteError
+from pi.app.adapters.audio_dsp import SPEECH_SAMPLE_RATE, ChunkBuilder, StreamResampler
+from pi.app.adapters.base import (
+    AudioChunk,
+    Detection,
+    MarkerObs,
+    MicrophoneError,
+    MicStats,
+    PersonPose,
+    RemoteError,
+)
 from pi.app.views import serial_messages as sm
 from pi.app.views.api_schemas import Op
 
@@ -15,17 +26,26 @@ log = logging.getLogger(__name__)
 
 
 class MockEsp32Link:
+    """connected=False로 USB 분리를 흉내 낸다: send는 dropped로, read는 None."""
+
     def __init__(self) -> None:
         self.sent: list[bytes] = []
+        self.dropped: list[bytes] = []
         self.inbox: deque[dict[str, Any]] = deque()
+        self.connected = True
 
     def send(self, line: bytes) -> None:
+        if not self.connected:
+            self.dropped.append(line)
+            return
         self.sent.append(line)
         msg = sm.decode(line)
         if msg and "id" in msg:
             self.inbox.append({"t": sm.ACK, "id": msg["id"], "ok": True})
 
     def read_message(self, timeout_s: float) -> dict[str, Any] | None:
+        if not self.connected:
+            return None
         return self.inbox.popleft() if self.inbox else None
 
     def close(self) -> None:
@@ -130,15 +150,101 @@ class MockObjectDetector:
 
 
 class MockMicrophone:
-    sample_rate = 16000
+    """합성 신호를 내는 가짜 마이크. 실제 adapter와 같은 ChunkBuilder(변환·증폭)를 거친다.
 
-    def __init__(self, amplitude: float = 0.0) -> None:
+    signal: 시각 배열(초) → 원본 샘플 함수. 없으면 amplitude·freq_hz 사인파 (+ noise 표준편차의 잡음).
+    끊김·버퍼 초과·overflow 흉내: disconnect(), reconnect(), drop_next(frames), overflow_next().
+    record()는 예전처럼 매번 0초부터 만든 신호를 16kHz·증폭 없이 돌려준다 (raw_rate=16000이면 예전 값과 같음).
+    """
+    sample_rate = SPEECH_SAMPLE_RATE
+
+    def __init__(self, amplitude: float = 0.0, *, freq_hz: float = 220.0, raw_rate: int = SPEECH_SAMPLE_RATE,
+                 gain: float = 1.0, block_s: float = 0.1, noise: float = 0.0, seed: int = 0,
+                 signal: Callable[[np.ndarray], np.ndarray] | None = None) -> None:
         self.amplitude = amplitude
+        self.freq_hz = freq_hz
+        self.raw_rate = raw_rate
+        self.gain = gain
+        self.block = max(1, round(raw_rate * block_s))
+        self.noise = noise
+        self.signal = signal
+        self._rng = np.random.default_rng(seed)
+        self._builder = ChunkBuilder(raw_rate, gain)
+        self._running = False
+        self._connected = True
+        self._pos = 0              # 다음 원본 샘플 번호 (신호 시각)
+        self._drop = 0
+        self._overflow = False
+        self._stats = MicStats()
+
+    def _generate(self, start: int, n: int) -> np.ndarray:
+        t = (start + np.arange(n)) / self.raw_rate
+        if self.signal is not None:
+            x = np.asarray(self.signal(t), dtype=np.float64)
+        else:
+            x = self.amplitude * np.sin(2 * np.pi * self.freq_hz * t)
+        if self.noise:
+            x = x + self._rng.normal(0.0, self.noise, n)
+        return np.clip(x, -1.0, 1.0).astype(np.float32)
+
+    @property
+    def connected(self) -> bool:
+        return self._connected and self._running
+
+    def start(self) -> None:
+        self._running = True
+
+    def stop(self) -> None:
+        self._running = False
+
+    def close(self) -> None:
+        self.stop()
+
+    def stats(self) -> MicStats:
+        return replace(self._stats)
+
+    def disconnect(self) -> None:
+        self._connected = False
+
+    def reconnect(self) -> None:
+        """실제 adapter처럼 이전 필터 상태를 버린다."""
+        self._connected = True
+        self._builder.reset()
+        self._drop, self._overflow = 0, False
+        self._stats.reconnects += 1
+
+    def drop_next(self, frames: int) -> None:
+        """다음 덩어리 앞의 원본 frames개를 버린 것처럼 (버퍼 초과)."""
+        self._drop += frames
+
+    def overflow_next(self) -> None:
+        self._overflow = True
+        self._stats.overflow_count += 1
+
+    def read(self, timeout_s: float = 0.0) -> AudioChunk | None:
+        if not self.connected:
+            return None
+        if self._drop:
+            self._pos += self._drop
+            self._stats.queue_dropped_frames += self._drop
+        raw = self._generate(self._pos, self.block)
+        self._pos += self.block
+        chunk = self._builder.build(raw, self._pos / self.raw_rate, dropped_frames=self._drop,
+                                    overflow=self._overflow)
+        self._drop, self._overflow = 0, False
+        self._stats.chunks += 1
+        self._stats.raw_frames += raw.size
+        return chunk
 
     def record(self, seconds: float) -> np.ndarray:
+        if self._running:
+            raise RuntimeError("스트리밍 중에는 record()를 쓰지 않는다")
+        if not self._connected:
+            raise MicrophoneError("가짜 마이크 끊김")
         n = int(self.sample_rate * seconds)
-        t = np.arange(n) / self.sample_rate
-        return (self.amplitude * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+        raw_n = int(np.ceil(seconds * self.raw_rate)) + self.raw_rate // 10   # 변환 끝부분 여유
+        out = StreamResampler(self.raw_rate, self.sample_rate).process(self._generate(0, raw_n))
+        return out[:n]
 
 
 class MockPowerMonitor:
