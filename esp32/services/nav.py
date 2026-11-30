@@ -1,0 +1,64 @@
+# 로봇 이동 (담당: A, docs/navigation.md §6). Pi가 nav_move를 5~10Hz로 다시 보내는 동안만 걷는다.
+# 안전 규칙 (Pi와 상관없이): ttl_ms 지남·Pi 하트비트 끊김·넘어짐 → 정지. F3 박자 보행 중에는 거절.
+# 앞 초음파 정지(NAV_STOP_CM)는 단위 실측(M0) 전이라 아직 없음.
+import utime
+
+import config
+from controllers.serial_cmd import log
+
+
+def _clamp(v, lim):
+    return max(-lim, min(lim, v))
+
+
+class Nav:
+    def __init__(self, gait, rhythm, hb, tilt):
+        self.gait = gait
+        self.rhythm = rhythm
+        self.hb = hb
+        self.tilt = tilt
+        self.active = False
+        self._until = None
+        self.last_stop = None         # 마지막 정지 이유 (디버그)
+
+    def move(self, stride, angle, ttl_ms, now):
+        """반환 (ok, err). err: busy(F3 보행 중) / no_pi(하트비트 없음) / tipped / bad"""
+        if self.rhythm.mode != "idle":
+            return False, "busy"
+        if not self.hb.pi_alive():
+            return False, "no_pi"
+        if self.tilt.tipped:
+            return False, "tipped"
+        try:
+            stride = int(_clamp(int(stride), config.NAV_STRIDE_LIMIT_MM))
+            angle = int(_clamp(int(angle), config.NAV_ANGLE_LIMIT_DEG))
+            ttl = int(min(max(int(ttl_ms), 0), config.NAV_TTL_MAX_MS))
+        except Exception:
+            return False, "bad"
+        if stride == 0 and angle == 0:
+            self.stop("zero")
+            return True, None
+        self.gait.drive(stride, angle)
+        self.active = True
+        self._until = utime.ticks_add(now, ttl)
+        return True, None
+
+    def stop(self, why="stop"):
+        if self.active:
+            self.gait.stop()
+            log("nav stop " + why)
+        self.active = False
+        self._until = None
+        self.last_stop = why
+
+    def tick(self, now):
+        if not self.active:
+            return
+        if utime.ticks_diff(now, self._until) >= 0:
+            self.stop("ttl")
+        elif not self.hb.pi_alive():
+            self.stop("no_pi")
+        elif self.tilt.tipped:
+            self.stop("tipped")
+        elif self.rhythm.mode != "idle":
+            self.stop("busy")

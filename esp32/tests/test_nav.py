@@ -1,0 +1,132 @@
+"""로봇 이동 nav_move·nav_stop (PC에서: pytest esp32/tests). docs/navigation.md §6."""
+import sys
+import types
+from pathlib import Path
+
+ESP32 = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ESP32))
+utime = types.ModuleType("utime")
+utime.ticks_diff = lambda a, b: a - b
+utime.ticks_ms = lambda: 0
+utime.ticks_add = lambda a, b: a + b
+sys.modules.setdefault("utime", utime)
+utime = sys.modules["utime"]
+sys.modules.setdefault("ujson", __import__("json"))
+
+import config  # noqa: E402
+from controllers import serial_cmd  # noqa: E402
+from services import nav as nav_mod  # noqa: E402
+
+
+class FakeGait:
+    def __init__(self):
+        self.calls = []
+
+    def drive(self, stride, angle):
+        self.calls.append(("drive", stride, angle))
+
+    def stop(self):
+        self.calls.append(("stop",))
+
+
+class Flag:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def make(monkeypatch, alive=True):
+    monkeypatch.setattr(nav_mod, "log", lambda *_: None)
+    gait = FakeGait()
+    rhythm = Flag(mode="idle")
+    hb = Flag(alive=alive)
+    hb.pi_alive = lambda: hb.alive
+    tilt = Flag(tipped=False)
+    return nav_mod.Nav(gait, rhythm, hb, tilt), gait, rhythm, hb, tilt
+
+
+def test_move_clamps_and_stops_after_ttl(monkeypatch):
+    n, gait, *_ = make(monkeypatch)
+    assert n.move(250, -45, 500, now=1000) == (True, None)
+    assert gait.calls == [("drive", config.NAV_STRIDE_LIMIT_MM, -config.NAV_ANGLE_LIMIT_DEG)] and n.active
+    n.tick(1499)
+    assert n.active
+    n.tick(1500)
+    assert not n.active and n.last_stop == "ttl" and gait.calls[-1] == ("stop",)
+
+
+def test_resend_extends_ttl(monkeypatch):
+    n, *_ = make(monkeypatch)
+    n.move(50, 0, 500, now=0)
+    n.move(50, 0, 500, now=400)
+    n.tick(800)
+    assert n.active
+
+
+def test_ttl_capped(monkeypatch):
+    n, *_ = make(monkeypatch)
+    n.move(50, 0, 60000, now=0)
+    n.tick(config.NAV_TTL_MAX_MS)
+    assert not n.active
+
+
+def test_refuses_when_busy_no_pi_or_tipped(monkeypatch):
+    n, gait, rhythm, hb, tilt = make(monkeypatch)
+    rhythm.mode = "walking"
+    assert n.move(50, 0, 500, 0) == (False, "busy")
+    rhythm.mode, hb.alive = "idle", False
+    assert n.move(50, 0, 500, 0) == (False, "no_pi")
+    hb.alive, tilt.tipped = True, True
+    assert n.move(50, 0, 500, 0) == (False, "tipped")
+    assert gait.calls == [] and not n.active
+    tilt.tipped = False
+    assert n.move("x", 0, 500, 0) == (False, "bad")       # 숫자가 아님
+
+
+def test_stops_on_pi_lost_tipped_or_f3(monkeypatch):
+    for attr, val, why in (("hb", False, "no_pi"), ("tilt", True, "tipped"), ("rhythm", "walking", "busy")):
+        n, gait, rhythm, hb, tilt = make(monkeypatch)
+        n.move(50, 10, 1000, now=0)
+        if attr == "hb":
+            hb.alive = val
+        elif attr == "tilt":
+            tilt.tipped = val
+        else:
+            rhythm.mode = val
+        n.tick(100)
+        assert not n.active and n.last_stop == why
+
+
+def test_zero_command_stops(monkeypatch):
+    n, gait, *_ = make(monkeypatch)
+    n.move(50, 0, 500, 0)
+    assert n.move(0, 0, 500, 10) == (True, None) and not n.active
+
+
+def make_serial(monkeypatch, nav):
+    fake_select = types.SimpleNamespace(POLLIN=1, poll=lambda: types.SimpleNamespace(register=lambda *a: None))
+    monkeypatch.setattr(serial_cmd, "select", fake_select)
+    sent = []
+    monkeypatch.setattr(serial_cmd, "send", sent.append)
+    monkeypatch.setattr(serial_cmd, "log", lambda *_: None)
+    rhythm = Flag(mode="idle", stopped=0)
+    rhythm.stop = lambda: setattr(rhythm, "stopped", rhythm.stopped + 1)
+    s = serial_cmd.SerialCommands(Flag(), rhythm, None, None, None, nav)
+    return s, sent, rhythm
+
+
+def test_serial_nav_move_ack_and_stop_also_stops_nav(monkeypatch):
+    n, gait, *_ = make(monkeypatch)
+    s, sent, rhythm = make_serial(monkeypatch, n)
+    s._handle_line('{"t":"nav_move","id":5,"stride":40,"angle":-10,"ttl_ms":600}')
+    assert sent[-1] == {"t": "ack", "id": 5, "ok": True} and n.active and gait.calls[-1] == ("drive", 40, -10)
+    s._handle_line('{"t":"stop","id":6}')
+    assert not n.active and rhythm.stopped == 1
+    s._handle_line('{"t":"nav_move","stride":40,"angle":0,"ttl_ms":600}')
+    s._handle_line('{"t":"nav_stop"}')
+    assert not n.active and n.last_stop == "nav_stop"
+
+
+def test_serial_without_nav_refuses(monkeypatch):
+    s, sent, _ = make_serial(monkeypatch, None)
+    s._handle_line('{"t":"nav_move","id":1,"stride":40}')
+    assert sent[-1] == {"t": "ack", "id": 1, "ok": False, "err": "unknown"}

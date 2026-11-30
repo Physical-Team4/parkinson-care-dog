@@ -39,6 +39,14 @@ class Gait:
         self._pose_at = None
         self._walk_at = utime.ticks_add(utime.ticks_ms(), config.GAIT_START_DELAY_MS)
 
+    def drive(self, stride, angle):
+        """로봇 이동(services/nav.py, A): 바로 move(보폭, 각도). 다음 drive·stop까지 계속 걷는다."""
+        if self._dog is None:
+            return
+        self._walk_at = None
+        self._pose_at = None
+        self._dog.move(stride, angle)
+
     def stop(self):
         if self._dog is None:
             return

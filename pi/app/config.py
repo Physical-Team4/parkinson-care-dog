@@ -190,7 +190,18 @@ class Settings:
     no_motion_absent_reset_s: float = 10.0  # 사람 없음/판정 불가가 이보다 길면 누적 초기화
     no_motion_min_common_kpts: int = 4      # 이동량 계산에 필요한 공통 관절 수
     # ESP32 status.mode 중 로봇이 움직이는 모드 → F7 누적 멈춤·초기화 (docs/serial-protocol.md)
-    robot_moving_modes: tuple[str, ...] = ("walking",)
+    robot_moving_modes: tuple[str, ...] = ("walking", "navigating")
+
+    # ── 로봇 이동: 마커 하나로 다가가기 (services/nav/approach.py, scripts/nav_approach.py). ⚠️ 전부 임시값 ──
+    nav_hz: float = 5.0                 # nav_move 다시 보내는 주기
+    nav_ttl_ms: int = 600               # 이 안에 다음 명령이 없으면 ESP32가 스스로 정지
+    nav_stride_mm: int = 40             # 마커가 가운데일 때 보폭 (천천히)
+    nav_align_stride_mm: int = 15       # 마커가 옆에 있을 때 보폭 (돌면서 조금씩. move(0, 각도) 제자리 회전은 M0 확인 전)
+    nav_turn_gain_deg: float = 60.0     # 각도 = -gain × (마커 가로 위치 - 0.5). 오른쪽에 있으면 오른쪽(-)으로
+    nav_align_tol: float = 0.12         # 가로 위치가 가운데에서 이만큼 안이면 "정렬됨"
+    nav_stop_side_px: float = 200.0     # 마커 한 변이 이 px 이상이면 도착 (15cm 마커 약 60cm, B 측정 기준 추정)
+    nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
+    nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
 
     # 주기 (docs/api.md)
     status_interval_s: float = 2.0

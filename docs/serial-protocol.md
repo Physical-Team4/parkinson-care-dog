@@ -62,6 +62,9 @@
 ## 제안 중 (합의 전, 아직 구현 안 함)
 - **로봇 이동** (A, 2026-11-27): `nav_move`(보폭 mm·각도 °·TTL)·`nav_stop`, `nav_blocked`, `status.front_cm`, `mode: navigating`,
   ESP32 안전 규칙(초음파 정지·TTL 정지·기울기 정지). 상세는 [navigation.md](navigation.md) §6. C·D 검토 후 위 표로 옮긴다.
+  - **시험 구현 (2026-11-30, A, 합의 전)**: `nav_move {stride, angle, ttl_ms}` → `ack`(거절 `err`: `busy` F3 보행 중 / `no_pi` 하트비트 없음 / `tipped` / `bad`),
+    `nav_stop`, 기존 `stop`도 이동을 멈춤, `status.mode = "navigating"`. ESP32 정지: TTL 지남·하트비트 끊김·넘어짐·F3 시작.
+    **아직 없음**: 앞 초음파 정지(`NAV_STOP_CM`, 단위 실측 전 None), `nav_blocked`, `status.front_cm`. 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
 
 ## 하트비트·장애 처리
 - ESP32는 `hb`가 **5초**(제안, `esp32/config.py` `PI_TIMEOUT_MS`) 넘게 안 오면 Pi 무응답으로 판단 (`shutdown`을 받으면 바로).
