@@ -11,7 +11,7 @@
 #   - In rhythmic cueing: follow the person behind
 #       person near -> normal stride, person farther -> smaller stride
 #       person lost -> stop and blink eyes, lost too long -> end rhythmic cueing
-# Added: laser module (KY-008, GPIO 23)
+# Added: laser module (KY-008, GPIO 23 on the internal port)
 #   - flashes on every beat together with the clap sound (rhythmic cueing only)
 #
 # [v2 changes]
@@ -26,6 +26,7 @@
 #   - I2C bus lock also around the ultrasonic sensor / eye LEDs (shared bus with the rear ToF)
 #   - Laser flashes only while walking with the person behind (off while waiting)
 #   - App posture commands are ignored during rhythmic cueing (they disturbed the gait)
+#   - Straight walking trim: FORWARD_TRIM_DEG / BACKWARD_TRIM_DEG (fix drifting to one side)
 
 import Hiwonder
 import time
@@ -78,7 +79,7 @@ TOF_BUS = 1                  # rear sensor found on bus 1 in testing (address 41
 TOF_ADDR = 0x29
 REAR_STOP_MM = 200           # rear obstacle closer than this -> stop (not in rhythmic cueing)
 REAR_STOP_ALL = False        # False: stop only backward walking, True: stop any walking
-DEBUG_REAR = False            # True: print rear distance every 0.5 s (set False when done testing)
+DEBUG_REAR = False           # True: print rear distance every 0.5 s (set False when done testing)
 
 # person following (rhythmic cueing only)
 FOLLOW_NEAR_MM = 500         # person this close or closer -> full stride
@@ -89,6 +90,13 @@ LOST_CONFIRM_MS = 1000       # person missing this long -> stop and wait (blink 
 FOUND_CONFIRM_MS = 700       # person seen again this long -> walk again
 LOST_END_MS = 10000          # person missing this long -> end rhythmic cueing
 BEAT_WHILE_WAITING = True    # keep the clap beat while waiting for the person
+
+# ===== Straight walking trim =====
+# move(stride, angle): angle + = turn left, - = turn right (official Hiwonder examples)
+# If MechDog drifts RIGHT when it should go straight, use a small POSITIVE value (e.g. 2).
+# If it drifts LEFT, use a small NEGATIVE value (e.g. -2).
+FORWARD_TRIM_DEG = 0         # used for straight forward walking (app forward + rhythmic cueing)
+BACKWARD_TRIM_DEG = 0        # used for straight backward walking (app backward)
 
 # ===== Laser (KY-008) settings =====
 LASER_ENABLED = True         # False: never turn the laser on
@@ -479,7 +487,10 @@ def start_main1():
             _self_balancing_flag = 0
             break
       if (step==70):
-        rhythmic_cueing()
+        try:
+          rhythmic_cueing()
+        finally:
+          laser_set(False)                    # laser off even if rhythmic cueing fails
       if (step==2):
         if (_ACTION_TYPE==1):
           mechdog.set_default_pose(duration = 500)
@@ -507,7 +518,7 @@ def start_main1():
             mechdog.move(90,-25)
             continue
           elif (_RUN_DIR==3):
-            mechdog.move(120,0)
+            mechdog.move(120,FORWARD_TRIM_DEG)
             continue
           elif (_RUN_DIR==4):
             mechdog.move(90,25)
@@ -519,7 +530,7 @@ def start_main1():
             mechdog.move(-40,-20)
             continue
           elif (_RUN_DIR==7):
-            mechdog.move(-40,0)
+            mechdog.move(-40,BACKWARD_TRIM_DEG)
             continue
           elif (_RUN_DIR==8):
             mechdog.move(-40,20)
@@ -817,7 +828,7 @@ def rhythmic_cueing():
     eyes(0xff, 0x60, 0x00)                    # orange = waiting for the person
     send_status(ST_WAITING)
   else:                                       # no rear sensor: just walk to the beat
-    mechdog.move(RHYTHM_STRIDE, 0)
+    mechdog.move(RHYTHM_STRIDE, FORWARD_TRIM_DEG)
     walking = True
     stride_now = RHYTHM_STRIDE
     eyes(0x00, 0xff, 0x00)
@@ -842,7 +853,7 @@ def rhythmic_cueing():
           elif time.ticks_diff(now, found_since) >= FOUND_CONFIRM_MS:
             walking = True                    # person is there -> walk
             stride_now = follow_stride(d)
-            mechdog.move(stride_now, 0)
+            mechdog.move(stride_now, FORWARD_TRIM_DEG)
             last_stride_ms = now
             eyes(0x00, 0xff, 0x00)            # green = following well
             print("PERSON FOUND", d, "mm - walk, stride", stride_now)
@@ -851,7 +862,7 @@ def rhythmic_cueing():
           target = follow_stride(d)
           if abs(target - stride_now) >= 3 and time.ticks_diff(now, last_stride_ms) >= 300:
             stride_now = target
-            mechdog.move(stride_now, 0)
+            mechdog.move(stride_now, FORWARD_TRIM_DEG)
             last_stride_ms = now
             print("follow", d, "mm -> stride", stride_now)
       else:
