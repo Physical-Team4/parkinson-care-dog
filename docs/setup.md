@@ -282,7 +282,9 @@ EOF
 - `MIC_DEVICE`: 장치 이름 일부(예: `AB13X`) 또는 번호. 카드 번호는 바뀔 수 있어 이름을 권장. 비우면 마이크 끔 (경고).
 - `MIC_SAMPLE_RATE`: 비우면 장치 기본값 (AB13X 48000). 음성 인식용 신호는 항상 16kHz로 변환한다 (44.1kHz 장치도 가능).
 - `MIC_GAIN`: 음성 인식 경로 임시 증폭. 비우면 1.0(끔). **F4 측정용 원본에는 적용하지 않는다.**
-  장비마다 다르므로 각자 `.env`에만 둔다 (D-014 제안, PR #52에서 검토 중). B의 기존 AB13X는 임시로 5배를 쓰고, 새 마이크를 받으면 다시 정한다.
+  장비마다 다르므로 각자 `.env`에만 둔다 (D-014 제안). 공통 기본값은 1(증폭 없음)이고, 최종 시연 장비(A)는 비우거나 1로 둔다.
+  B는 교체받은 AB13X도 수음이 개선되지 않아 기존 AB13X를 개발용으로 쓰고, 개인 `.env`에만 `MIC_GAIN=5`를 임시로 둔다 (ALSA 100%).
+  추가 마이크 구매·실험은 하지 않는다 ([검증 기록](validation/2026-11-30-mic-replacement-validation.md), 2026-11-30).
 
 확인 스크립트 (음성 저장 없음, `pi.main`·Supabase·시리얼 안 씀):
 ```bash
@@ -344,3 +346,18 @@ done
 가중치는 레포에 넣지 않는다. `PD_DOG_MODEL_DIR`(기본 `~/pd-dog-models`)에 받는다.
 받는 명령: `pi/scripts/download_models.sh` (TODO: A·B가 모델 확정 후 작성).
 Hailo용 `.hef`는 hailo8l 대상만 ([2-3-1](#2-3-1-ai-hat-13t--hailo-8l)).
+
+### Silero VAD 모델 (음성 Phase 4, B, 2026-11-30)
+- 실행: `onnxruntime==1.32.0` (CPU). 기존 Python 3.13.18·NumPy 2.5.5는 그대로, 새로 설치된 것은 onnxruntime·flatbuffers·protobuf뿐.
+  Pi는 환경 전체 update 없이 `pip install onnxruntime==1.32.0`만 (`--prune` 금지).
+- 모델: silero-vad **v6.2.3** `silero_vad.onnx` (MIT), 입력 `input`(1, 576)·`state`(2, 1, 128)·`sr`(int64) → `output`·`stateN`.
+  ```bash
+  mkdir -p ~/pd-dog-models && curl -sSfL -o ~/pd-dog-models/silero_vad.onnx     https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.3/src/silero_vad/data/silero_vad.onnx
+  sha256sum ~/pd-dog-models/silero_vad.onnx   # 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
+  ```
+- 실제 모델 테스트용 공개 음성 샘플 (같은 저장소 `tests/data/test.wav`, 16kHz 모노 60초). 없으면 `pi/tests/test_vad.py`의 실제 모델 테스트를 건너뛴다.
+  ```bash
+  mkdir -p ~/pd-dog-models/samples && curl -sSfL -o ~/pd-dog-models/samples/silero_test.wav     https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.3/tests/data/test.wav
+  sha256sum ~/pd-dog-models/samples/silero_test.wav   # 89f17d9c94c4b31eb320f424628bcbc920abaddbee6e2760fd868bfb1d9a2e47
+  ```
+- 확인: `python -m pi.scripts.vad_check --wav ~/pd-dog-models/samples/silero_test.wav` (파일), `python -m pi.scripts.vad_check --device AB13X` (마이크). 음성 저장 없음.

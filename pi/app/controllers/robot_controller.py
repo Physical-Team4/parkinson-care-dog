@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from pi.app.adapters.base import PowerMonitor, RemoteStore
+from pi.app.adapters.base import PowerMonitor, RemoteError, RemoteStore
 from pi.app.services.medication_sync import MedicationSync
 from pi.app.services.sync import SyncService
 from pi.app.views import serial_messages as sm
@@ -36,6 +36,9 @@ class RobotController:
         self._last_esp_status: dict[str, Any] = {}
         self._last_esp_status_at: float | None = None
         self._next_id = 1
+        self._status_ok_at: float | None = None      # 진단: 마지막 status 전송 성공 (send_status)
+        self._status_fails = 0
+        self._status_fail_logged: float | None = None
 
     def next_id(self) -> int:
         msg_id = self._next_id
@@ -73,6 +76,10 @@ class RobotController:
         return (self._last_esp_status_at is not None
                 and now_s - self._last_esp_status_at <= self.esp32_timeout_s)
 
+    def esp32_mode(self, now_s: float | None = None) -> str | None:
+        """ESP32 status.mode (끊겼으면 None). 비전 F7이 로봇 이동 중인지 볼 때 쓴다 (A)."""
+        return self._last_esp_status.get("mode") if self.esp32_ok(now_s) else None
+
     # ── Pi → Supabase (2초마다, 대기열 없음) ──
     def build_status(self, now_s: float | None = None) -> RobotStatus:
         fresh = self.esp32_ok(now_s)
@@ -90,5 +97,28 @@ class RobotController:
             robot_tipped=esp.get("robot_tipped"),
         )
 
-    def send_status(self) -> bool:
-        return self.sync.send_now(self.remote.insert_status, self.build_status().to_json())
+    # 진단 (2026-11-30, D): 연결돼 있는데 대시보드 "연결 끊김" 알람이 나는 원인 확인용. 동작은 예전과 같다(실패하면 버림).
+    #   - 예전에는 status 전송 실패가 DEBUG 로그라 실기기에서 보이지 않았다 → 실패는 WARNING (60초에 1번), 복구는 INFO
+    #   - 성공 간격이 status_gap_warn_s를 넘으면 WARNING: 메인 루프가 다른 네트워크 요청(자세 Broadcast·설정 조회·
+    #     대기열 재전송, 요청당 최대 3초)에 막혔다는 뜻. 서버는 30초 넘게 status가 없으면 끊김 알람 (db 006)
+    status_gap_warn_s = 6.0
+    status_fail_log_s = 60.0
+
+    def send_status(self, now_s: float | None = None) -> bool:
+        now_s = time.monotonic() if now_s is None else now_s
+        try:
+            self.remote.insert_status(self.build_status(now_s).to_json())
+        except RemoteError as e:
+            self._status_fails += 1
+            if self._status_fail_logged is None or now_s - self._status_fail_logged >= self.status_fail_log_s:
+                self._status_fail_logged = now_s
+                log.warning("status 전송 실패 %d번째 (대시보드에 연결 끊김으로 보일 수 있음): %s", self._status_fails, e)
+            return False
+        last_ok = self._status_ok_at
+        if self._status_fails:
+            log.info("status 전송 복구 (%d번 실패 뒤)", self._status_fails)
+            self._status_fails, self._status_fail_logged = 0, None
+        elif last_ok is not None and now_s - last_ok > self.status_gap_warn_s:
+            log.warning("status 전송 간격 %.1f초 (기준 2초) — 메인 루프 지연", now_s - last_ok)
+        self._status_ok_at = now_s
+        return True

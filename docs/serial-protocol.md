@@ -23,21 +23,25 @@
 | t | 필드 | 설명 | 담당 |
 |---|---|---|---|
 | `hb` | — | 하트비트, 1초마다 | B |
-| `walk` | `bpm` (80~110) | F3 박자 보행 시작 ("출발/걷자") | C |
-| `stop` | — | 보행·박자 정지 ("멈춰"). 음성·dB 측정 전에도 보냄 | C |
+| `walk` | `bpm` (80~110) | F3 박자 보행 시작 ("출발/걷자"). 음성으로 시작할 때 `bpm`은 대시보드 설정 `target_bpm` (2026-11-30 C 협의) | C |
+| `stop` | — | 보행·박자 정지 ("멈춰", 보행 중에도 음성으로 수신). F4 dB 측정 전에도 보냄. `ack`는 명령 실행 확인이며 물리적 정지 완료가 아님 (완전 정지까지 약 1초 더, 2026-11-30 D) → F4 측정은 실제 정지 확인 후 (D-015) | C |
 | `bpm` | `bpm` | 박자 변경 | C |
 | `laser` | `on` (bool) | 레이저 강제 켜기/끄기 (기본은 박자 연동) | C |
 | `settings` | `med_times` (["HH:MM", ...] 0~8개), `bpm`, `follow_limit_cm`, `now` ("HH:MM:SS", Pi 현지 시각) | 대시보드 설정 전달. 부팅·변경 시. **모든 필드 선택** — 있는 것만 반영. `med_times: []`이면 복약 알림 없음. `now`는 ESP32 시계 맞추기용(ESP32에는 시계가 없음) → 부팅 때 + **10분마다** `{"t":"settings","now":...}`만 보내도 됨 (2026-11-27 추가). Pi 구현 `pi/app/services/settings_sync.py`: ESP32 status가 끊겼다 다시 오면(로봇 재부팅) 바로 전체 재전송, 대시보드 설정은 20초마다 확인해 바뀌면 전송, 인터넷이 끊겨도 시계는 보냄 | D |
 | `med_ack` | `due` ("HH:MM") | 음성으로 복약 확인됨. 또 Pi가 이미 확인을 받은 복약을 로봇이 다시 알리면(로봇 재부팅) Pi가 보내 바로 끝냄 | D |
-| `sound` | `track` (int) | MP3 재생 | D |
+| `sound` | `track` (int) | MP3 재생. F4 발성 훈련 안내에도 사용 (D-016, ESP32 처리 구현됨 2026-11-30) | D |
 | `pi_low` | `pct` (int) | Pi 배터리 20% 미만 (값은 `pi/app/config.py`). 한 번만 보내고, 회복·충전 후 다시 내려가면 또 보냄. ESP32는 "충전해 주세요" 소리 1번 (`MP3_TRACK_PI_LOW`, None이면 내장 부저) | B·D |
 | `shutdown` | `reason` (`"battery"` / `"power_loss"`) | Pi가 곧 안전 종료. ESP32는 종료 소리 1번 (`MP3_TRACK_SHUTDOWN`, None이면 부저) + **받는 즉시 Pi 무응답으로 처리** → 이후 `touch_sos`·`med_missed`는 현장 경보 (D-001). 꺼지는 중에 `hb`가 더 와도 무응답 유지, `hb`가 5초 넘게 끊겼다가 다시 오면(재부팅) 정상 | B·D |
+
+- `sound` 처리 (2026-11-30, D): ESP32 `controllers/serial_cmd.py` `play_sound` 구현, F4 발성 훈련 안내에 사용 (D-016). `track`은 1 이상 정수.
+  보행 중이면 `ack ok:false err:"busy"`(박자음 보호), 정수가 아니면 `"bad track"`, MP3 모듈이 없으면 `"no mp3"`.
+  `ack ok`는 재생 명령을 모듈에 보냈다는 뜻이고 재생이 끝났는지는 알 수 없다. Pi 형식 `sm.sound(track, id)`.
 
 ## ESP32 → Pi
 
 | t | 필드 | 설명 | 주기 |
 |---|---|---|---|
-| `status` | `mode`, `dog_battery_pct`, `follow_distance_cm`, `laser_on`, `bpm`, `robot_tipped` | Pi가 대시보드 `status`에 합쳐 보냄 | 1초 |
+| `status` | `mode`, `dog_battery_pct`, `follow_distance_cm`, `laser_on`, `bpm`, `robot_tipped` (+ 진단용 `dog_battery_mv`) | Pi가 대시보드 `status`에 합쳐 보냄. `dog_battery_mv`(2026-11-30 추가)는 잔량·충전 판정에 쓴 전압 중앙값 — Pi는 아직 대시보드로 보내지 않음(DB 열 없음), 시리얼 모니터로 충전기 실측할 때 사용 | 1초 |
 | `touch_sos` | — | F2 터치 3초 | 발생 시 |
 | `med_due` | `due` | F1 복약 시간 도래 | 발생 시 |
 | `med_ok` | `due`, `method`:"touch" | F1 터치로 확인 | 발생 시 |
@@ -54,6 +58,9 @@
   - 대기 중 짧은 터치 → `med_ok`(`method:"touch"`). Pi의 `med_ack`(음성)는 대기만 끝내고 `med_ok`는 보내지 않는다 (Pi가 이미 앎).
   - `MED_CONFIRM_TIMEOUT_MS`(30분) 안에 확인이 없거나 다음 복약 시각이 먼저 오면 `med_missed`. 이때 Pi 무응답이면 현장 경보.
 - `dog_battery_pct`: MechDog 배터리 전압을 2S 기준 약 6.4V = 0%, 8.4V = 100%로 직선 변환 (두 값은 `esp32/config.py`).
+  2026-11-30: 1초마다 읽어 최근 15초 값의 **중앙값**으로 계산하고, 2%p 이상 바뀔 때만 새 값 (`DOG_BATTERY_WINDOW_MS`·`_HYSTERESIS_PCT`).
+  예전에는 5초마다 한 번 읽은 값을 그대로 써서 서보 순간 전압 강하·잡음에 10%p 넘게 흔들렸다. 15초 안에 읽은 값이 없으면 `null` (예전 값 유지 안 함).
+  `charging`(외부 전원) 판정도 같은 중앙값으로 → 한 번 튄 값으로 깜빡이지 않음. **충전 신호선이 없어** 만충 LiPo(8.4V)와 충전 중은 구분 못 함 ([todo.md](todo.md) "MechDog 충전 감지").
   전압은 펌웨어 `Hiwonder.Battery_power()`(mV, 2026-11-27 확인). `DOG_BATTERY_MAX_VALID_MV`(8.9V)보다 높으면 LiPo가 아닌 외부 전원(보조배터리 등)으로 보고 `null` ([mechdog-motion.md](mechdog-motion.md#배터리-전압)).
 - `robot_tipped` (`esp32/services/tilt.py`): IMU `read_angle()` 기울기 X(좌우)나 Y(앞뒤)가 `TIP_ANGLE_DEG`(45°) 이상인 상태가
   `TIP_HOLD_MS`(1초) 이어지면 true, 둘 다 `TIP_CLEAR_DEG`(30°) 미만으로 `TIP_CLEAR_MS`(2초) 이어지면 false (잠깐 들거나 부딪힌 것은 무시).
@@ -62,6 +69,9 @@
 ## 제안 중 (합의 전, 아직 구현 안 함)
 - **로봇 이동** (A, 2026-11-27): `nav_move`(보폭 mm·각도 °·TTL)·`nav_stop`, `nav_blocked`, `status.front_cm`, `mode: navigating`,
   ESP32 안전 규칙(초음파 정지·TTL 정지·기울기 정지). 상세는 [navigation.md](navigation.md) §6. C·D 검토 후 위 표로 옮긴다.
+  - **시험 구현 (2026-11-30, A, 합의 전)**: `nav_move {stride, angle, ttl_ms}` → `ack`(거절 `err`: `busy` F3 보행 중 / `no_pi` 하트비트 없음 / `tipped` / `bad`),
+    `nav_stop`, 기존 `stop`도 이동을 멈춤, `status.mode = "navigating"`. ESP32 정지: TTL 지남·하트비트 끊김·넘어짐·F3 시작.
+    **아직 없음**: 앞 초음파 정지(`NAV_STOP_CM`, 단위 실측 전 None), `nav_blocked`, `status.front_cm`. 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
 
 ## 하트비트·장애 처리
 - ESP32는 `hb`가 **5초**(제안, `esp32/config.py` `PI_TIMEOUT_MS`) 넘게 안 오면 Pi 무응답으로 판단 (`shutdown`을 받으면 바로).

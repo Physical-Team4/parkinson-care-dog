@@ -14,5 +14,6 @@
 - 대시보드로 보내는 데이터 형식은 `app/views/api_schemas.py`(Supabase), ESP32 메시지는 `app/views/serial_messages.py`. 필드 이름은 [docs/api.md](../docs/api.md), [docs/serial-protocol.md](../docs/serial-protocol.md)와 일치해야 한다.
 - 카메라 프레임은 메모리에서 처리 후 버린다. 파일로 쓰지 말 것 (디버그 저장도 커밋 금지 + 기본 꺼짐).
   화면 전송은 개발용 `scripts/pose_viewer.py --video`만 예외 (D-011). `pi.main`에서 import하지 말 것.
-- dB 측정·음성 인식 전에 ESP32 `stop`을 보내고 ack를 확인.
+- F4는 측정 없는 음성 안내형이다 (D-016): 마이크를 쓰지 않고 `voice_sessions`에 쓰지 않는다. 음성 명령 인식은 정지 없이, 보행 중에도 한다 (D-015).
+  (보류된 측정형 F4: 측정 전 ESP32 `stop` 뒤 **실제 정지 확인**. `ack`만으로는 부족, 완전 정지까지 약 1초 더. 구현은 `feat/voice-stop-confirm` 브랜치에 보존.)
 - `picamera2`, `hailo_platform`은 Pi에서만 import 가능할 수 있다 → adapter 안에서 지연 import.

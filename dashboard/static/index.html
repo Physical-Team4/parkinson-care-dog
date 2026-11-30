@@ -134,20 +134,6 @@ details.demo[open] summary::after{content:"접기 ▴"}
 .s.done{background:var(--ok-soft);color:var(--ok)} .s.now{background:var(--warn-soft);color:var(--warn)}
 .s.later{background:var(--panel-2);color:var(--muted)}
 
-/* 리듬 큐잉 미리보기 */
-.floor{position:relative;height:84px;border-radius:12px;background:
-  repeating-linear-gradient(90deg,var(--panel-2) 0 11.5%,var(--line) 11.5% 12.5%);border:1px solid var(--line);overflow:hidden}
-.step{position:absolute;top:50%;width:12.5%;text-align:center;transform:translateY(-50%);font-size:12px;color:var(--muted)}
-.step .foot{font-size:22px;display:block;filter:grayscale(1);opacity:.35;transition:all .1s}
-.step.on{color:var(--ink);font-weight:700}
-.step.on .foot{filter:none;opacity:1}
-.laser{position:absolute;bottom:8px;width:16px;height:6px;border-radius:50%;background:var(--laser);
-  box-shadow:0 0 10px 3px color-mix(in srgb,var(--laser) 60%,transparent);opacity:0;transition:left .08s linear}
-.laser.flash{opacity:1}
-.metro{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.metro input[type=range]{flex:1;min-width:140px;accent-color:var(--brand)}
-.bpm{font-size:22px;font-weight:800;min-width:96px}
-.bpm small{font-size:12px;color:var(--muted);font-weight:600}
 
 /* 발성 그래프 */
 .chart{position:relative}
@@ -221,6 +207,12 @@ th{color:var(--muted);font-weight:600;font-size:12.5px}
 .btn-main{background:var(--brand);color:#fff;border-color:var(--brand);font-weight:800}
 label.check{display:flex;gap:8px;align-items:center;font-size:13.5px}
 footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
+/* 알람 영역 크기 고정: 기본 5개만, 펼치면 높이 제한 + 안에서 스크롤 (2026-11-30) */
+.more{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+.more button{font-size:13px;padding:4px 12px;border-radius:999px;background:var(--panel-2)}
+.scrollbox{max-height:420px;overflow-y:auto;overscroll-behavior:contain;border-radius:12px}
+#active.scrollbox{padding-right:4px}
+.back{font-size:12.5px;font-weight:700;color:var(--ok);margin-left:6px}
 </style>
 </head>
 <body>
@@ -271,6 +263,7 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
       </span>
     </div>
     <div id="active" style="display:grid;gap:10px"></div>
+    <div class="more" id="activeMore" hidden><span id="activeMoreText"></span><button type="button" id="activeMoreBtn" aria-expanded="false"></button></div>
     <div class="actions">
       <button id="soundBtn" aria-pressed="false">🔔 알람 소리 켜기</button>
     </div>
@@ -285,7 +278,7 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
       <div class="tile"><div class="label">확인까지 평균</div><div class="value num" id="tResp">-</div></div>
       <div class="tile"><div class="label">마지막 알람</div><div class="value num" id="tLast" style="font-size:18px">-</div></div>
     </div>
-    <div class="muted">🔴 위급 = 낙상 · 위급 신고 · 무움직임 &nbsp; 🟠 주의 = 복약 미확인 · 배터리 · 로봇 넘어짐 · 연결 끊김</div>
+    <div class="muted">🔴 위급 = 낙상(넘어지는 동작) · 위급 신고 · 무움직임 &nbsp; 🟠 주의 = 복약 미확인 · 배터리 · 로봇 넘어짐 · 연결 끊김</div>
   </div>
 </section>
 
@@ -293,7 +286,7 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
 <details class="demo" id="demoPanel" hidden>
   <summary>🎬 시연 패널 <span class="muted" style="font-weight:400">발표할 때 로봇 대신 신호를 보내 봐요 · 기록에 "시연"으로 표시돼요</span></summary>
   <div class="demo-buttons">
-    <button data-source="camera" data-conf="0.91"><b>🧍 낙상 감지</b><span>F6 · 카메라가 쓰러진 자세 감지</span></button>
+    <button data-source="camera" data-conf="0.91"><b>🧍 낙상 감지</b><span>F6 · 카메라가 넘어지는 동작 감지</span></button>
     <button data-source="touch"><b>🆘 터치 3초 신고</b><span>F2 · 머리 터치 센서</span></button>
     <button data-source="voice" data-conf="0.93"><b>🗣️ "도와줘"</b><span>F2 · 등록된 목소리</span></button>
     <button data-source="no_motion"><b>⏸️ 움직임 없음</b><span>F7 · 오래 움직이지 않음</span></button>
@@ -327,16 +320,18 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
   <div class="grid">
     <!-- F6·F7 낙상 감지 -->
     <article class="card fcard">
-      <div class="fhead"><div class="ficon">🧍</div><div><div class="fid">F6 · F7</div><h3>낙상 감지</h3></div><span class="badge live">실시간</span></div>
+      <div class="fhead"><div class="ficon">🧍</div><div><div class="fid">F6 · F7</div><h3>낙상(넘어지는 동작) 감지</h3></div><span class="badge live">실시간</span></div>
       <div class="stats">
         <div class="stat"><div class="label">오늘 낙상</div><div class="value num" id="sFall">0<small>건</small></div></div>
         <div class="stat"><div class="label">무움직임</div><div class="value num" id="sNoMotion">0<small>건</small></div></div>
         <div class="stat"><div class="label">마지막 감지</div><div class="value num" id="sFallLast" style="font-size:15px">-</div></div>
       </div>
       <div class="flow" aria-label="낙상 처리 순서">
-        <span>📷 쓰러진 자세 감지</span><b>→</b><span>🐕 다가가서 "괜찮으세요?"</span><b>→</b><span>🔔 대답 없으면 알림</span>
+        <span>📷 관절 위치로 넘어지는 동작 감지</span><b>→</b><span>🔔 보호자에게 알림</span>
       </div>
-      <div class="note">카메라 영상은 로봇 안에서만 처리하고 <b>저장·전송하지 않아요.</b> 보호자에게는 알림만 와요.</div>
+      <div class="note">카메라에 보이는 사람의 <b>관절 점(YOLOv8 Pose)</b>으로 서 있거나 앉아 있다가 <b>쓰러지는 동작</b>을 감지해요.
+        이미 누워 있는 사람이 의식을 잃었는지(실신)는 판단하지 못하니, 알림이 오면 직접 확인해 주세요.
+        카메라 영상은 로봇 안에서만 처리하고 <b>저장·전송하지 않아요.</b></div>
     </article>
 
     <!-- F6 자세 보기 (스틱맨) -->
@@ -381,17 +376,12 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
 
     <!-- F3 리듬 큐잉 보행 -->
     <article class="card fcard">
-      <div class="fhead"><div class="ficon">👣</div><div><div class="fid">F3</div><h3>리듬 큐잉 보행 · 레이저 박자</h3></div><span class="badge info">미리보기</span></div>
-      <div class="floor" id="floor" aria-label="레이저 박자 미리보기"></div>
-      <div class="metro">
-        <div class="bpm num"><span id="bpmVal">96</span> <small>보/분</small></div>
-        <input type="range" id="bpm" min="80" max="110" step="1" value="96" aria-label="박자 (분당 걸음 수)">
-        <button id="metroBtn" aria-pressed="false">▶ 박자 시작</button>
-      </div>
-      <div class="muted">로봇이 앞장서 걸으며 박자음(🔊)과 바닥의 레이저 점(🔴)으로 걸음 박자를 알려줘요. 위 박자는 화면 미리보기예요.</div>
+      <div class="fhead"><div class="ficon">👣</div><div><div class="fid">F3</div><h3>리듬 큐잉 보행 · 레이저 박자</h3></div></div>
+      <div class="muted">로봇이 앞장서 걸으며 박자음(🔊)과 바닥의 레이저 점(🔴)으로 걸음 박자를 알려줘요.</div>
       <div class="subbox">
         <div class="fhead" style="gap:6px"><b style="font-size:14px">🐕 로봇 보행 (리듬 큐잉)</b><span class="badge info" id="rhythmBadge">-</span></div>
-        <div class="muted">목표 박자 <b id="targetBpm">-</b>보/분 · 따라오기 한도 <b id="targetFollow">-</b>cm <a href="/settings">(설정에서 변경)</a> · 로봇 지금: <b id="robotWalk">-</b></div>
+        <div class="muted">박자 <b id="targetBpm">-</b> · 따라오기 한도 <b id="targetFollow">-</b>cm <a href="/settings">(설정에서 변경)</a> · 로봇 지금: <b id="robotWalk">-</b></div>
+        <div class="muted">박자는 대시보드에서 바꾸지 않아요 (팀에서 정한 고정 박자). 박자음 크기(볼륨)는 로봇 설정을 그대로 써요. 시작·정지는 머리 터치, "출발"·"멈춰" 음성, 이 화면 버튼으로 해요.</div>
         <label class="check"><input type="checkbox" id="rhythmSafe"> 환자 곁에 보호자가 있고, 주변에 걸려 넘어질 물건이 없어요</label>
         <div class="row"><button id="rhythmStart" class="btn-main">▶ 로봇 보행 시작</button><button id="rhythmStop">■ 정지</button></div>
         <div class="result info" id="rhythmResult" aria-live="polite">-</div>
@@ -411,14 +401,31 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
 
     <!-- F4 발성 훈련 (+F5) -->
     <article class="card fcard">
-      <div class="fhead"><div class="ficon">🗣️</div><div><div class="fid">F4 · F5</div><h3>발성 훈련 (크게 말하기)</h3></div><span class="badge info" id="voiceBadge">-</span></div>
-      <div class="stats">
-        <div class="stat"><div class="label">오늘 최고</div><div class="value num" id="vToday">-</div></div>
-        <div class="stat"><div class="label">이번 주 목표</div><div class="value num" id="vTarget">-</div></div>
-        <div class="stat"><div class="label">목표 달성</div><div class="value num" id="vHit">-</div></div>
+      <div class="fhead"><div class="ficon">🗣️</div><div><div class="fid">F4 · F5</div><h3 id="voiceTitle">발성 훈련 (크게 말하기)</h3></div><span class="badge info" id="voiceBadge">-</span></div>
+      <!-- 안내형 (D-016): 로봇 스피커(MP3)로 지속 발성("아~") 훈련을 안내. 측정·성공 판정 없음 -->
+      <div id="voiceGuideBox" style="display:grid;gap:8px" hidden>
+        <div class="flow" aria-label="발성 훈련 안내 순서">
+          <span>🔊 시작 안내</span><b>→</b><span>🫁 숨 들이쉬기</span><b>→</b><span>🗣️ "아~" 길게</span><b>→</b><span>😌 쉬기</span><b>→</b><span>🔁 반복 후 끝 안내</span>
+        </div>
+        <div class="note" id="voiceGuideNote">로봇이 스피커로 발성 훈련을 <b>안내만</b> 해요. 지금은 목소리 크기·유지 시간을 재지 않아서 성공·실패를 판정하거나 기록하지 않아요 (팀 결정 D-016).</div>
+        <div class="subbox">
+          <div class="fhead" style="gap:6px"><b style="font-size:14px">🔊 안내 시작 (로봇 스피커)</b><span class="badge info" id="voiceCmdBadge">-</span></div>
+          <div class="muted">로봇 지금: <b id="voiceRobot">-</b></div>
+          <div class="row"><button id="voiceStart" class="btn-main">▶ 발성 훈련 안내 시작</button><button id="voiceStop">■ 안내 멈춤</button></div>
+          <div class="result info" id="voiceResult" aria-live="polite">-</div>
+        </div>
       </div>
-      <div class="chart" id="voiceChart"><div class="muted" style="margin-bottom:4px">최근 7일 · 하루 최고 목소리 크기 (dB)</div></div>
-      <div class="muted">🎙️ 등록된 환자 목소리에만 반응해요 (인식 성공률 <b id="vId">-</b>). 목표는 주마다 조금씩 올라가요.</div>
+      <!-- 측정형 (보류, F4.mode "measure"일 때만): 실제 voice_sessions 기록만 그린다 -->
+      <div id="voiceMeasureBox" style="display:grid;gap:12px" hidden>
+        <div class="stats">
+          <div class="stat"><div class="label">오늘 최고</div><div class="value num" id="vToday">-</div></div>
+          <div class="stat"><div class="label">목표</div><div class="value num" id="vTarget">-</div></div>
+          <div class="stat"><div class="label">목표 달성</div><div class="value num" id="vHit">-</div></div>
+        </div>
+        <div class="chart" id="voiceChart"><div class="muted" style="margin-bottom:4px">최근 7일 · 하루 최고 목소리 크기 (dB)</div></div>
+      </div>
+      <div class="muted" id="voiceRecordNote" hidden></div>
+      <div class="muted">🎙️ 음성 명령은 등록된 환자 목소리에만 반응해요 (인식 성공률 <b id="vId">-</b>).</div>
     </article>
 
     <!-- 로봇 연결 · 배터리 -->
@@ -428,7 +435,8 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
         <li><span class="dot" id="cPiDot"></span>라즈베리파이 (두뇌 · 인터넷)<b id="cPi">-</b></li>
         <li><span class="dot" id="cEspDot"></span>MechDog 몸 (ESP32 · USB 통신)<b id="cEsp">-</b></li>
         <li><span class="dot"></span>지금 모드<b id="cMode">-</b></li>
-        <li><span class="dot"></span>충전<b id="cCharge">-</b></li>
+        <li><span class="dot" id="cDogChargeDot"></span>MechDog 충전<b id="cDogCharge">-</b></li>
+        <li><span class="dot" id="cChargeDot"></span>라즈베리파이 충전기<b id="cCharge">-</b></li>
         <li><span class="dot"></span>마지막 통신<b id="cLast">-</b></li>
       </ul>
       <div class="meter">
@@ -439,12 +447,15 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
         <div class="row"><span>라즈베리파이 배터리</span><b class="num" id="batPi">-</b></div>
         <div class="bar"><div class="fill" id="batPiBar" style="width:0"></div></div>
       </div>
+      <div class="muted" id="batLast" hidden></div>
       <div class="alert-line warn" id="tempLine" hidden></div>
       <div class="muted" id="robotHint">로봇(라즈베리파이)이 상태를 보내면 여기에 실제 값이 나와요. 배터리가 20% 아래로 내려가면 🟠 주의 알람이 와요.</div>
       <div class="subbox">
         <div class="fhead" style="gap:6px"><b style="font-size:14px">🔄 데이터 동기화</b><span class="badge info" id="syncBadge">-</span></div>
         <div class="muted" id="syncText">-</div>
-        <div class="muted">USB 통신·MechDog·ESP32는 라즈베리파이가 ESP32 신호를 3초 안에 받는지 하나로 판단해요 (따로 재지 않아요).</div>
+        <div class="muted">USB 통신·MechDog·ESP32는 라즈베리파이가 ESP32 신호를 3초 안에 받는지 하나로 판단해요 (따로 재지 않아요).
+          로봇 신호가 10초 넘게 늦으면 "응답 지연", 30초 넘게 없으면 "연결 끊김"이에요.
+          MechDog 충전은 충전 신호선이 없어, 배터리 전압이 정상 최대치보다 높을 때(외부 전원)만 "충전 중"으로 보여요.</div>
       </div>
     </article>
   </div>
@@ -453,13 +464,15 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
 <!-- 4. 기록 -->
 <section class="card" style="display:grid;gap:10px">
   <div class="fhead"><h3>알람 기록</h3><span class="badge live">실시간</span></div>
-  <div class="tablewrap">
+  <div class="tablewrap" id="historyBox">
     <table>
       <thead><tr><th>발생 시각</th><th>종류</th><th>상태</th><th>확인까지</th><th>메모</th></tr></thead>
       <tbody id="history"></tbody>
     </table>
   </div>
   <div class="muted" id="emptyHistory">아직 기록이 없어요.</div>
+  <div class="more" id="historyMore" hidden><span id="historyMoreText"></span><button type="button" id="historyMoreBtn" aria-expanded="false"></button>
+    <a href="/report">📄 지난 기록 전체는 리포트에서</a></div>
 </section>
 
 <footer>PD-Dog는 치료를 대신하는 의료기기가 아니라, 집에서 재활 훈련을 이어가도록 돕는 보조 도구예요.</footer>
@@ -535,11 +548,15 @@ async function refresh(){
   }catch(e){ /* 실패는 updateConnection()이 표시 */ }
   updateConnection();
 }
+let showAllActive = false, showAllHistory = false;   // 알람 펼쳐 보기 (기본은 최근 5개만)
 function draw(){
   const data = M.alertsView(events);
-  const text = JSON.stringify(data);
+  // 로봇 연결 상태도 키에 넣음: "연결 끊김" 알람 카드에 "지금은 다시 연결됨"을 바로 반영
+  const text = JSON.stringify(data) + "|" + robot.link + "|" + showAllActive + showAllHistory;
   if (text !== lastData){ lastData = text; render(data); }
 }
+$("activeMoreBtn").addEventListener("click", () => { showAllActive = !showAllActive; draw(); });
+$("historyMoreBtn").addEventListener("click", () => { showAllHistory = !showAllHistory; draw(); });
 let alertsUnsub = null;
 function subscribeAlerts(){
   if (alertsUnsub) alertsUnsub();
@@ -578,6 +595,9 @@ function renderActive(active){
     if (ev.merged_count > 1) what.append(el("span", `×${ev.merged_count}`, "merged"));
     if (ev.simulated) what.append(el("span", "시연", "sim"));
     if (ev.delayed_ms) what.append(el("span", `📶 늦게 도착 (+${fmtDuration(ev.delayed_ms)})`, "delay"));
+    if (ev.source === "disconnected" && robot.link === "online" && robot.status
+        && Date.parse(robot.status.received_at) > Date.parse(ev.last_seen_at))
+      what.append(el("span", "✓ 지금은 다시 연결됨", "back"));
     head.append(what, el("div", `${fmtDateTime(ev.created_at)}${fmtConf(ev.confidence)}`, "muted"));
 
     const input = el("input");
@@ -618,7 +638,15 @@ function render(data){
     : active.every(e => e.source === "medication_missed") ? "약을 드셨는지 확인한 뒤 \"확인\"을 눌러 주세요"
     : "로봇 상태를 확인한 뒤 \"확인\"을 눌러 주세요";
   document.title = alarmLevel === "crit" ? "🚨 위급! — PD-Dog" : alarmLevel === "warn" ? "⚠️ 주의 — PD-Dog" : "PD-Dog 돌봄 대시보드";
-  renderActive(active);
+  // 확인할 알람 카드: 최신 5개만 (나머지는 "모두 확인"하거나 펼쳐서 하나씩). 펼쳐도 높이 제한 + 안에서 스크롤
+  const act = M.firstN(active);
+  renderActive(showAllActive ? act.all : act.shown);
+  $("active").classList.toggle("scrollbox", showAllActive && act.hidden > 0);
+  $("activeMore").hidden = act.hidden === 0;
+  if (act.hidden === 0) showAllActive = false;
+  $("activeMoreText").textContent = showAllActive ? `확인 안 한 알람 ${active.length}건 모두 보는 중` : `확인 안 한 알람이 ${act.hidden}건 더 있어요 (오래된 것)`;
+  $("activeMoreBtn").textContent = showAllActive ? "최근 5건만 보기" : `${act.hidden}건 더 보기`;
+  $("activeMoreBtn").setAttribute("aria-expanded", String(showAllActive));
   const asking = !$("ackAllAsk").hidden;
   if (active.length < 2) $("ackAllAsk").hidden = true;
   $("ackAllBtn").hidden = active.length < 2 || asking;
@@ -646,8 +674,15 @@ function render(data){
   $("sSosLast").textContent = lastOf(["touch", "voice"]);
   $("sMed").textContent = count("medication_missed") + "건";
 
-  // 기록 표
-  $("history").replaceChildren(...evs.map(ev => {
+  // 기록 표: 최신 5건 (펼치면 받은 기록 전체를 높이 제한 상자 안에서 스크롤). 화면에서만 줄이고 기록은 지우지 않음
+  const hist = M.firstN(evs);
+  if (hist.hidden === 0) showAllHistory = false;
+  $("historyBox").classList.toggle("scrollbox", showAllHistory);
+  $("historyMore").hidden = hist.hidden === 0;
+  $("historyMoreText").textContent = showAllHistory ? `최근 기록 ${hist.all.length}건 보는 중` : `최근 5건만 보여요 (${hist.hidden}건 더)`;
+  $("historyMoreBtn").textContent = showAllHistory ? "접기" : "더 보기";
+  $("historyMoreBtn").setAttribute("aria-expanded", String(showAllHistory));
+  $("history").replaceChildren(...(showAllHistory ? hist.all : hist.shown).map(ev => {
     const k = kind(ev.source);
     const tr = el("tr");
     const kindTd = el("td", `${k.icon} ${k.name}`);
@@ -738,49 +773,6 @@ setInterval(() => {   // 위급: 매초 '삐-뽀', 주의: 3초마다 짧은 '�
   else if (soundTick++ % 3 === 0){ beep(740, t, 0.15, 0.1, "sine"); }
 }, 1000);
 
-/* ---------- F3 레이저 박자 미리보기 (화면에서만) ---------- */
-const STEPS = 8;
-const floor = $("floor");
-const laser = el("div", undefined, "laser");
-const steps = Array.from({length: STEPS}, (_, i) => {
-  const s = el("div", undefined, "step");
-  s.style.left = (i * 100 / STEPS) + "%";
-  const foot = el("span", "🦶", "foot");
-  if (i % 2) foot.style.transform = "scaleX(-1)";
-  s.append(foot, el("span", i % 2 ? "오른발" : "왼발"));
-  floor.append(s);
-  return s;
-});
-floor.append(laser);
-let metroTimer = null, beat = 0;
-function tickMetro(){
-  steps.forEach((s, i) => s.classList.toggle("on", i === beat));
-  laser.style.left = `calc(${(beat + 0.5) * 100 / STEPS}% - 8px)`;
-  laser.classList.add("flash");
-  setTimeout(() => laser.classList.remove("flash"), 140);
-  if (audioCtx) beep(beat % 4 === 0 ? 1000 : 760, audioCtx.currentTime, 0.05, 0.12, "sine");
-  beat = (beat + 1) % STEPS;
-}
-function startMetro(){
-  clearInterval(metroTimer);
-  metroTimer = setInterval(tickMetro, 60000 / Number($("bpm").value));
-}
-$("bpm").addEventListener("input", () => {
-  $("bpmVal").textContent = $("bpm").value;
-  if (metroTimer) startMetro();
-});
-$("metroBtn").addEventListener("click", async () => {
-  if (metroTimer){
-    clearInterval(metroTimer); metroTimer = null;
-    steps.forEach(s => s.classList.remove("on"));
-    $("metroBtn").textContent = "▶ 박자 시작";
-  } else {
-    await ensureAudio(); beat = 0; tickMetro(); startMetro();
-    $("metroBtn").textContent = "■ 박자 멈춤";
-  }
-  $("metroBtn").setAttribute("aria-pressed", String(!!metroTimer));
-});
-
 /* ---------- 설정 (치료사·보호자가 /settings 에서 정한 값 → 로봇이 가져감) ---------- */
 let settings = null;
 async function loadSettings(){
@@ -789,9 +781,9 @@ async function loadSettings(){
   if (JSON.stringify(s) === JSON.stringify(settings)) return;
   settings = s;
   $("followMax").textContent = s.follow_limit_cm;
-  $("targetBpm").textContent = s.target_bpm;
+  // 박자는 대시보드에서 조절하지 않음 → 팀이 정한 고정값만 표시 (미정이면 "로봇 고정 박자")
+  $("targetBpm").textContent = M.RHYTHM_FIXED_BPM ? `${M.RHYTHM_FIXED_BPM}보/분 (고정)` : "로봇에 고정 (값 팀 확정 전)";
   $("targetFollow").textContent = s.follow_limit_cm;
-  if (!metroTimer){ $("bpm").value = s.target_bpm; $("bpmVal").textContent = s.target_bpm; }
   renderVoice();
   updateRhythm();
 }
@@ -836,14 +828,27 @@ async function loadStats(){
   renderVoice();
 }
 
-function renderVoice(){   // F4: 최근 7일 하루 최고 dB + 목표선(설정값). 값이 없는 날은 점을 찍지 않아요
+function renderVoice(){   // F4. 안내형(D-016)이면 안내 상자만, 측정형이면 7일 하루 최고 dB + 목표선
   if (!daily || !settings) return;
-  const target = settings.target_db;
+  const guide = M.F4.mode === "guide";
+  $("voiceGuideBox").hidden = !guide;
+  $("voiceMeasureBox").hidden = guide;
+  $("voiceTitle").textContent = guide ? "발성 훈련 (음성 안내)" : "발성 훈련 (크게 말하기)";
   const values = daily.voiceDb.map(v => has(v) ? Math.round(v * 10) / 10 : null);
   const known = values.filter(has);
+  if (guide){
+    // 측정하지 않으므로 그래프·목표 달성 없음. 예전(측정형 시험) 기록이 DB에 있으면 있다는 것만 알림 — 지어내지 않음
+    setBadge("voiceBadge", MOCK ? "예시 · 안내형" : "안내형 · 측정 없음", MOCK ? "demo" : "info");
+    $("voiceRecordNote").hidden = !known.length;
+    $("voiceRecordNote").textContent = known.length ? `최근 7일에 예전 측정형 시험 기록 ${known.length}일치가 있어요 (지금 방식과 달라 그래프로 보이지 않아요).` : "";
+    updateVoiceGuide();
+    return;
+  }
+  const target = settings.target_db;
   liveBadge("voiceBadge", known.length > 0);
   const box = $("voiceChart");
-  box.replaceChildren(el("div", "최근 7일 · 하루 최고 목소리 크기 (dB)", "muted"));
+  const unit = M.F4.calibrated ? "dB" : "dB, 보정 전 추정";
+  box.replaceChildren(el("div", `최근 7일 · 하루 최고 목소리 크기 (${unit})`, "muted"));
   const labels = daily.days.map((d, i) => i === values.length - 1 ? "오늘" : `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`);
   const last = values.at(-1);
   $("vToday").replaceChildren(has(last) ? String(last) : "-", el("small", has(last) ? "dB" : ""));
@@ -898,7 +903,7 @@ function renderVoice(){   // F4: 최근 7일 하루 최고 dB + 목표선(설정
 let robot = {status: null, online: false, age_seconds: null};
 let followRows = [];
 const setDot = (id, cls) => $(id).className = "dot " + (cls || "");
-const DOT = {ok: "ok", off: "crit", unknown: "", never: "warn"};
+const DOT = {ok: "ok", off: "crit", unknown: "", never: "warn", warn: "warn"};
 function meter(valId, barId, cell, extra){
   const pct = cell[0] === "value" ? cell[1] : null;
   $(barId).style.width = (pct ?? 0) + "%";
@@ -909,8 +914,9 @@ function meter(valId, barId, cell, extra){
 async function refreshRobot(){
   let latest = robot.status, ok = true;
   try{ latest = await store.robotLatest(); }catch(e){ ok = false; }
-  const prev = robot.online, prevMode = robot.status?.mode;
+  const prev = robot.online, prevMode = robot.status?.mode, prevLink = robot.link;
   robot = M.robotView(latest, Date.now(), ok);
+  if (robot.link !== prevLink) draw();   // 연결 끊김 알람 카드의 "지금은 다시 연결됨" 갱신
   if (robot.status?.mode !== prevMode) loadMedication();   // "복약 알림 중"이 되거나 끝나면 30초 기다리지 않고 바로
   if (prev === false && robot.online === true) refreshAll("로봇이 다시 연결돼서 그동안 쌓인 기록을 새로 받았어요.");
   if (ok){ try{ followRows = await store.followHistory(Date.now() - 60000); }catch(e){ /* 그래프만 그대로 */ } }
@@ -919,20 +925,30 @@ async function refreshRobot(){
 
 function renderRobot(){
   const s = robot.status, on = robot.online, c = M.connectionRows(robot);
-  setDot("robotDot", !s ? "warn" : on === true ? "ok" : on === null ? "" : "crit");
-  $("robotText").textContent = !s ? "로봇 연결 전" : on === null ? "로봇 상태 확인 불가" : !on ? "로봇 연결 끊김" : MOCK ? "가상 로봇 연결됨" : "로봇 연결됨";
+  // 10~30초 늦음은 "응답 지연"(주황)으로만 표시: 잠깐 늦은 것을 끊김으로 보여 주지 않음
+  setDot("robotDot", !s ? "warn" : robot.delayed ? "warn" : on === true ? "ok" : on === null ? "" : "crit");
+  $("robotText").textContent = !s ? "로봇 연결 전" : on === null ? "로봇 상태 확인 불가" : !on ? "로봇 연결 끊김"
+    : robot.delayed ? `로봇 응답 지연 (${Math.round(robot.age_seconds)}초)` : MOCK ? "가상 로봇 연결됨" : "로봇 연결됨";
   if (!s) setBadge("robotBadge", "로봇 연결 전", "info");
   else if (on === null) setBadge("robotBadge", "확인 불가", "info");
   else if (!on) setBadge("robotBadge", "연결 끊김", "demo");
+  else if (robot.delayed) setBadge("robotBadge", "응답 지연", "demo");
   else setBadge("robotBadge", MOCK ? "예시 (가상 로봇)" : "실시간", MOCK ? "demo" : "live");
 
   setDot("cPiDot", DOT[c.pi[0]]); $("cPi").textContent = c.pi[1];
   setDot("cEspDot", DOT[c.esp[0]]); $("cEsp").textContent = c.esp[1];
   $("cMode").textContent = c.mode;
-  $("cCharge").textContent = c.charging[1];
   $("cLast").textContent = s ? `${new Date(s.received_at).toLocaleTimeString("ko-KR")} (${fmtAge(robot.age_seconds)})` : "기록 없음";
-  meter("batDog", "batDogBar", c.dogBattery);
-  meter("batPi", "batPiBar", c.piBattery);
+  $("cDogCharge").textContent = c.dogCharging[1];
+  setDot("cDogChargeDot", c.dogCharging[0] === "on" ? "ok" : "");
+  setDot("cChargeDot", c.piCharging[0] === "on" ? "ok" : "");
+  $("cCharge").textContent = c.piCharging[1];
+  meter("batDog", "batDogBar", c.dogBattery, c.dogBattery[2]);
+  meter("batPi", "batPiBar", c.piBattery, c.piBattery[2]);
+  // 끊겼을 때: 마지막으로 받은 잔량은 "지금 값"이 아니라 참고로만 (언제 받은 값인지 함께)
+  $("batLast").hidden = !c.last;
+  if (c.last) $("batLast").textContent = `마지막으로 받은 잔량 (${new Date(c.last.at).toLocaleTimeString("ko-KR")}, ${fmtAge(robot.age_seconds)}): `
+    + [has(c.last.dog) ? `MechDog ${c.last.dog}%` : null, has(c.last.pi) ? `라즈베리파이 ${c.last.pi}%` : null].filter(Boolean).join(" · ");
   const hot = on && s && has(s.pi_temp_c) && s.pi_temp_c >= 75;   // 평소엔 숨기고 뜨거울 때만 알려요
   $("tempLine").hidden = !hot;
   if (hot){
@@ -941,7 +957,7 @@ function renderRobot(){
   }
   $("robotHint").textContent = !s ? "로봇(라즈베리파이)이 상태를 보내면 여기에 실제 값이 나와요."
     : on ? "배터리가 20% 아래로 내려가면 🟠 주의 알람이 와요."
-    : "⚠ 로봇 신호가 10초 넘게 없어요. 이때는 로봇의 알림을 받을 수 없어요. 라즈베리파이 전원과 와이파이를 확인하세요.";
+    : `⚠ 로봇 신호가 ${M.LIMITS.OFFLINE_AFTER_S}초 넘게 없어요. 이때는 로봇의 알림을 받을 수 없어요. 라즈베리파이 전원과 와이파이를 확인하세요.`;
 
   const sync = M.syncView({dashboardOnline: store.online && everOk, robot, events, nowMs: Date.now()});
   const SYNC_BADGE = {synced: ["정상", "live"], robot_offline: ["로봇 오프라인", "demo"], dashboard_offline: ["대시보드 오프라인", "demo"], never: ["신호 없음", "info"]};
@@ -949,6 +965,7 @@ function renderRobot(){
   $("syncText").textContent = `${sync.title} — ${sync.detail}` + (s ? ` 마지막 로봇 데이터: ${new Date(s.received_at).toLocaleString("ko-KR")}.` : "");
   renderFollow(s, on === true);
   updateRhythm();
+  updateVoiceGuide();
 }
 
 function renderFollow(s, online){
@@ -994,12 +1011,12 @@ function updateRhythm(){
   const s = robot.status;
   $("robotWalk").textContent = robot.online !== true || !s ? "연결 안 됨"
     : s.mode === "walking" ? `보행 중${s.bpm ? ` · ${s.bpm}보/분` : ""}` : (M.MODE_LABEL[s.mode] || "데이터 없음");
-  const block = settings ? M.rhythmStartBlock(robot, settings.target_bpm) : "설정을 불러오는 중이에요";
+  const block = M.rhythmStartBlock(robot, M.RHYTHM_FIXED_BPM);   // 박자는 로봇 고정값 (보내지 않거나 팀 확정값)
   $("rhythmStart").disabled = rhythmBusy || !can || !!block || !$("rhythmSafe").checked;
   $("rhythmStop").disabled = rhythmBusy || !can;
   $("rhythmSafe").disabled = !can;
   if (rhythmBusy) return;
-  if (!can){ rhythmResult(M.COMMAND_ERROR.not_connected + " 목표 박자·거리 한도는 설정 저장 시 로봇에 전달돼요.", "info"); return; }
+  if (!can){ rhythmResult(M.COMMAND_ERROR.not_connected + " 따라오기 거리 한도는 설정 저장 시 로봇에 전달돼요.", "info"); return; }
   if ($("rhythmResult").dataset.sticky) return;   // 방금 보낸 결과는 잠시 유지
   rhythmResult(block ? "시작할 수 없어요: " + block : !$("rhythmSafe").checked ? "안전 확인에 체크하면 시작할 수 있어요." : "보낼 준비가 됐어요.", block ? "err" : "info");
 }
@@ -1007,17 +1024,50 @@ async function sendRhythm(cmd){
   rhythmBusy = true; updateRhythm();
   rhythmResult(cmd === "start" ? "로봇에 보행 시작을 보내는 중…" : "로봇에 정지를 보내는 중…", "info");
   let r;
-  try{ r = await store.sendRhythmCommand(cmd, {bpm: settings?.target_bpm}); }
+  try{ r = await store.sendRhythmCommand(cmd, {bpm: M.RHYTHM_FIXED_BPM}); }
   catch(e){ r = {ok: false, error: M.isNetworkError(e) ? "network" : "rejected"}; }
   rhythmBusy = false;
   $("rhythmResult").dataset.sticky = "1";
   setTimeout(() => { delete $("rhythmResult").dataset.sticky; updateRhythm(); }, 6000);
-  if (r.ok) rhythmResult(cmd === "start" ? `✓ 전달 성공 — 로봇이 ${settings.target_bpm}보/분으로 보행을 시작해요.` : "✓ 전달 성공 — 로봇이 멈춰요.", "ok");
+  if (r.ok) rhythmResult(cmd === "start" ? `✓ 전달 성공 — 로봇이 고정 박자${M.RHYTHM_FIXED_BPM ? ` ${M.RHYTHM_FIXED_BPM}보/분` : ""}로 보행을 시작해요.` : "✓ 전달 성공 — 로봇이 멈춰요.", "ok");
   else rhythmResult("✗ 전달 실패 — " + (M.COMMAND_ERROR[r.error] || r.error), "err");
   updateRhythm();
   refreshRobot();
 }
 $("rhythmSafe").addEventListener("change", updateRhythm);
+
+/* ---------- F4 발성 훈련 음성 안내 (D-016): 원격 시작은 명령 통로가 생길 때까지 "미연동" ---------- */
+let voiceBusy = false;
+function voiceResult(text, cls){ $("voiceResult").textContent = text; $("voiceResult").className = "result " + cls; }
+function updateVoiceGuide(){
+  if (M.F4.mode !== "guide") return;
+  const can = store.capabilities.voiceGuideCommands;
+  setBadge("voiceCmdBadge", can ? (MOCK ? "Mock 명령" : "연동됨") : "원격 시작 미연동", can ? (MOCK ? "demo" : "live") : "info");
+  const s = robot.status;
+  const guiding = robot.online === true && s?.mode === "voice";
+  $("voiceRobot").textContent = robot.online !== true || !s ? "연결 안 됨" : guiding ? "🔊 발성 훈련 안내 중" : (M.MODE_LABEL[s.mode] || "데이터 없음");
+  const block = M.voiceGuideStartBlock(robot);
+  $("voiceStart").disabled = voiceBusy || !can || !!block || guiding;
+  $("voiceStop").disabled = voiceBusy || !can || !guiding;
+  if (voiceBusy || $("voiceResult").dataset.sticky) return;
+  if (!can){ voiceResult("대시보드→로봇 명령 통로가 아직 없어요 (팀 합의 대기). 로봇 쪽 안내 기능이 준비되면 여기서 시작할 수 있어요.", "info"); return; }
+  voiceResult(guiding ? "로봇이 안내하는 중이에요." : block ? "시작할 수 없어요: " + block : "보낼 준비가 됐어요.", block && !guiding ? "err" : "info");
+}
+async function sendVoiceGuide(cmd){
+  voiceBusy = true; updateVoiceGuide();
+  voiceResult(cmd === "start" ? "로봇에 발성 훈련 안내 시작을 보내는 중…" : "로봇에 안내 멈춤을 보내는 중…", "info");
+  let r;
+  try{ r = await store.sendVoiceGuideCommand(cmd); }
+  catch(e){ r = {ok: false, error: M.isNetworkError(e) ? "network" : "rejected"}; }
+  voiceBusy = false;
+  $("voiceResult").dataset.sticky = "1";
+  setTimeout(() => { delete $("voiceResult").dataset.sticky; updateVoiceGuide(); }, 6000);
+  if (r.ok) voiceResult(cmd === "start" ? "✓ 전달 성공 — 로봇 스피커에서 안내가 시작돼요." : "✓ 전달 성공 — 안내를 멈춰요.", "ok");
+  else voiceResult("✗ 전달 실패 — " + (M.COMMAND_ERROR[r.error] || r.error), "err");
+  refreshRobot();
+}
+$("voiceStart").addEventListener("click", () => sendVoiceGuide("start"));
+$("voiceStop").addEventListener("click", () => sendVoiceGuide("stop"));
 $("rhythmStart").addEventListener("click", () => sendRhythm("start"));
 $("rhythmStop").addEventListener("click", () => sendRhythm("stop"));
 

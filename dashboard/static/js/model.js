@@ -8,14 +8,30 @@ export const LIMITS = {
   DOSES_MIN: 1, DOSES_MAX: 8,               // medication_schedule 트리거
   DOSE_NAME_MAX: 20,
   NOTE_MAX: 200,                            // alerts.ack_note
-  ONLINE_WINDOW_S: 10,                      // robot_latest.connected
+  ONLINE_WINDOW_S: 10,                      // robot_latest.connected (status 2초 주기)
+  OFFLINE_AFTER_S: 30,                      // 이보다 오래 신호가 없어야 "연결 끊김" (db 006 alert_rules.after_seconds와 같게)
   MED_CONFIRM_MIN: 30,                      // F1: 30분 미확인 → 알림
 };
 export const DELAY_MS = 60_000;             // 발생→도착이 이보다 늦으면 "로봇 대기열에서 늦게 도착"
+export const ALERTS_SHOWN = 5;              // 메인 화면 알람 카드·기록 표에 기본으로 보이는 개수 (나머지는 펼쳐 보기)
+
+// ── F3 리듬 큐잉: 박자는 대시보드에서 조절하지 않는다 (2026-11-30 팀 요청) ──
+// 고정 박자 값은 팀 확정 전 (esp32/mainboard.py RHYTHM_BPM=50, esp32/config.py·DB 기본 96, DB·Pi 허용 80~110이 서로 다름).
+// 확정되면 이 값 하나만 바꾸면 화면에 표시된다. null = 미정 → "로봇에 고정된 박자"로만 표시.
+export const RHYTHM_FIXED_BPM = null;
+
+// ── F4 발성 훈련 ── 지금은 측정 없는 음성 안내형 (D-016). 측정형을 되살리면 mode만 "measure"로.
+//   measure일 때만: 목표 dB 설정·7일 dB 그래프·목표 달성 표시를 켠다. 목표 기준(dB·유지 시간·횟수)은 팀 협의 전.
+//   dB 단위: voice_sessions.peak_db는 "보정한 dB SPL 추정치" 자리다. 소음계 보정 전 dBFS를 소음계 dB처럼 보이면 안 된다.
+export const F4 = {
+  mode: "guide",                 // "guide" (D-016, 측정 없음) | "measure" (보류, PR #64)
+  decision: "D-016",
+  calibrated: false,             // 소음계 보정(calibration_offset_db)을 했는지. false면 dB 값에 "보정 전" 표시
+};
 
 // 알람 source → 화면 이름. 등급은 alerts.severity가 기준 (없으면 level)
 export const KIND = {
-  camera:            {name: "낙상 감지",            title: "낙상 감지!",       icon: "🧍", level: "crit"},
+  camera:            {name: "낙상 감지 (넘어지는 동작)", title: "낙상 감지!",   icon: "🧍", level: "crit"},
   no_motion:         {name: "움직임 없음",          title: "움직임 없음!",     icon: "⏸️", level: "crit"},
   touch:             {name: "위급 신고 (터치)",     title: "위급 신고!",       icon: "🆘", level: "crit"},
   voice:             {name: '위급 신고 ("도와줘")', title: "위급 신고!",       icon: "🆘", level: "crit"},
@@ -31,7 +47,8 @@ export const CRIT_SOURCES = ["camera", "no_motion", "touch", "voice"];
 
 export const MODE_LABEL = {   // docs/serial-protocol.md mode (+ 기존 대시보드 명세의 값)
   idle: "대기", walking: "보행 훈련 중", paused: "기다리는 중 (사용자가 멀어짐)", medication: "복약 알림 중",
-  alarm: "경보 중", voice: "발성 훈련 중", approaching: "환자에게 가는 중", charging: "충전 중",
+  alarm: "경보 중", voice: "발성 훈련 안내 중", approaching: "환자에게 가는 중", charging: "충전 중",
+  navigating: "이동 중",      // 마커 보고 걷는 중 (ESP32 nav_move, docs/navigation.md)
 };
 
 const ms = iso => (iso ? Date.parse(iso) : NaN);
@@ -71,36 +88,71 @@ export function alertsView(events, limit = 50){
   return {events: shown, unacknowledged: open.length};
 }
 
+/** 메인 화면에 보일 목록: 최신순 앞 n개 + 숨긴 개수. 데이터는 지우지 않는다 (전체 펼치기·리포트에서 볼 수 있음) */
+export function firstN(list, n = ALERTS_SHOWN){
+  const sorted = [...(list || [])].sort((a, b) => ms(b.created_at) - ms(a.created_at) || b.id - a.id);
+  return {shown: sorted.slice(0, n), hidden: Math.max(0, sorted.length - n), all: sorted};
+}
+
 // ── 로봇 상태 ──
-/** robot_latest 행 → {status, online, age_seconds}. 조회 실패(대시보드 오프라인)면 online=null(알 수 없음) */
+/**
+ * robot_latest 행 → {status, link, online, delayed, age_seconds}
+ *   link: "online" (10초 안) | "delayed" (10~30초, 잠깐 늦음 — 끊김으로 보지 않음) | "offline" (30초 넘게 없음) | null (대시보드가 조회 실패)
+ *   online: delayed까지 true (일시 지연으로 "끊김"과 "다시 연결됨"이 반복 표시되지 않게). 조회 실패면 null
+ *   age_seconds: 서버 시계 기준 (db 006 robot_latest.age_seconds). 006 적용 전이면 이 PC 시계로 계산
+ */
 export function robotView(latest, nowMs, fetchOk = true){
-  if (!fetchOk) return {status: latest || null, online: null, age_seconds: null};
-  if (!latest) return {status: null, online: false, age_seconds: null};
-  const age = Math.max(0, (nowMs - ms(latest.received_at)) / 1000);
-  const online = typeof latest.connected === "boolean" ? latest.connected && age <= LIMITS.ONLINE_WINDOW_S + 5
-                                                       : age <= LIMITS.ONLINE_WINDOW_S;
-  return {status: latest, online, age_seconds: age};
+  if (!fetchOk) return {status: latest || null, link: null, online: null, delayed: false, age_seconds: null};
+  if (!latest) return {status: null, link: "offline", online: false, delayed: false, age_seconds: null};
+  const serverAge = has(latest.age_seconds) ? Number(latest.age_seconds) : NaN;
+  const age = Number.isFinite(serverAge) ? Math.max(0, serverAge) : Math.max(0, (nowMs - ms(latest.received_at)) / 1000);
+  let link;
+  if (latest.connected === true) link = "online";                       // 서버가 10초 안이라고 판단 (PC 시계 무관)
+  else if (age <= LIMITS.ONLINE_WINDOW_S) link = typeof latest.connected === "boolean" ? "delayed" : "online";
+  else link = age <= LIMITS.OFFLINE_AFTER_S ? "delayed" : "offline";
+  return {status: latest, link, online: link !== "offline", delayed: link === "delayed", age_seconds: age};
 }
 
 /** 표시용: null/undefined는 "데이터 없음"과 0을 구분 */
 export const has = v => v !== null && v !== undefined;
 
-/** 연결 항목별 표시 값. 받지 못한 값은 측정값처럼 보이지 않게 "미연동"/"데이터 없음" */
+/**
+ * 연결 항목별 표시 값. 받지 못한 값은 측정값처럼 보이지 않게 "미연동"/"데이터 없음".
+ * 로봇 신호가 끊기면(offline·조회 실패) 배터리·충전은 "지금 값"으로 보이지 않게 한다 (마지막 값은 last로 따로).
+ *   dogCharging: MechDog 충전. ESP32에 충전 신호선이 없어 전압이 LiPo 최대(8.9V)를 넘을 때 mode "charging"으로만 알려 온다
+ *                → "외부 전원 감지"로 표시 (충전 완료·충전 중 구분 불가, docs/todo.md "MechDog 충전 감지")
+ *   piCharging: 라즈베리파이 X1200 충전기 연결 여부 (pi_charging, GPIO6)
+ */
 export function connectionRows(view){
   const s = view.status, on = view.online;
   if (!s) return {pi: ["never", "아직 신호 없음"], esp: ["unknown", "알 수 없음"], mode: "-", dogBattery: ["none", "데이터 없음"],
-                  piBattery: ["none", "데이터 없음"], charging: ["none", "데이터 없음"]};
+                  piBattery: ["none", "데이터 없음"], dogCharging: ["none", "데이터 없음"], piCharging: ["none", "데이터 없음"],
+                  last: null};
   const stale = on !== true;
+  const espFresh = !stale && s.esp32_ok === true;            // ESP32 값(배터리·모드)이 지금 것인지
+  const lost = on === null ? "확인 불가 (대시보드 인터넷 끊김)" : "알 수 없음 (로봇 신호 끊김)";
+  const delayed = view.delayed ? ` · 신호 ${Math.round(view.age_seconds)}초 지연` : "";
   return {
-    pi: on === null ? ["unknown", "확인 불가 (대시보드 인터넷 끊김)"] : on ? ["ok", "응답 중"] : ["off", "끊김"],
-    esp: stale ? ["unknown", "알 수 없음 (로봇 신호 끊김)"] : s.esp32_ok ? ["ok", "응답 중"] : ["off", "응답 없음"],
+    pi: on === null ? ["unknown", "확인 불가 (대시보드 인터넷 끊김)"] : view.delayed ? ["warn", `응답 지연 (${Math.round(view.age_seconds)}초)`]
+      : on ? ["ok", "응답 중"] : ["off", "끊김"],
+    esp: stale ? ["unknown", lost] : s.esp32_ok ? ["ok", "응답 중"] : ["off", "응답 없음"],
     mode: stale ? "-" : (MODE_LABEL[s.mode] || (s.mode ? s.mode : "데이터 없음")),
-    // ESP32는 충전기(외부 전원)가 꽂혀 있으면 전압으로 잔량을 알 수 없어 null + mode "charging"을 보낸다
-    dogBattery: has(s.dog_battery_pct) ? ["value", Math.round(s.dog_battery_pct)]
-      : s.mode === "charging" ? ["none", "🔌 충전 중 (잔량은 충전기를 뽑으면 보여요)"]
-      : ["none", "미연동 (ESP32가 아직 안 보냄)"],
-    piBattery: has(s.pi_battery_pct) ? ["value", Math.round(s.pi_battery_pct)] : ["none", "측정 안 됨 (X1200 미연결)"],
-    charging: s.pi_charging === true ? ["on", "충전기 연결됨 ⚡"] : s.pi_charging === false ? ["off", "충전기 없음"] : ["none", "데이터 없음"],
+    dogBattery: stale ? ["none", lost]
+      : !s.esp32_ok ? ["none", "알 수 없음 (MechDog 응답 없음)"]
+      : has(s.dog_battery_pct) ? ["value", Math.round(s.dog_battery_pct), delayed]
+      : s.mode === "charging" ? ["none", "외부 전원 연결 중이라 잔량 측정 불가"]
+      : ["none", "데이터 없음 (ESP32가 잔량을 못 읽음)"],
+    piBattery: stale ? ["none", lost] : has(s.pi_battery_pct) ? ["value", Math.round(s.pi_battery_pct), delayed] : ["none", "측정 안 됨 (X1200 미연결)"],
+    dogCharging: !espFresh ? ["none", stale ? lost : "알 수 없음 (MechDog 응답 없음)"]
+      : s.mode === "charging" ? ["on", "🔌 충전 중 (외부 전원 감지)"]
+      : s.mode === "idle" ? ["off", "충전기 감지 안 됨"]
+      : ["none", "확인 불가 (" + (MODE_LABEL[s.mode] || s.mode || "다른 동작") + " — 이때는 충전 여부를 안 보냄)"],
+    piCharging: stale ? ["none", lost]
+      : s.pi_charging === true ? ["on", "충전기 연결됨 ⚡"] : s.pi_charging === false ? ["off", "충전기 없음"] : ["none", "데이터 없음 (X1200 미설정)"],
+    // 끊겼을 때 참고용 마지막 값 (지금 값처럼 보이지 않게 따로)
+    last: stale && (has(s.dog_battery_pct) || has(s.pi_battery_pct))
+      ? {dog: has(s.dog_battery_pct) ? Math.round(s.dog_battery_pct) : null, pi: has(s.pi_battery_pct) ? Math.round(s.pi_battery_pct) : null,
+         at: s.received_at} : null,
   };
 }
 
@@ -171,14 +223,19 @@ export function validSetting(key, v){
   return !!r && Number.isInteger(v) && v >= r[0] && v <= r[1];
 }
 
-/** 원격 보행 시작 전 안전 조건 (정지는 항상 허용). 반환 null=가능, 문장=불가 이유 */
-export function rhythmStartBlock(robot, bpm){
-  if (!Number.isInteger(bpm) || bpm < LIMITS.BPM_MIN || bpm > LIMITS.BPM_MAX) return `박자는 ${LIMITS.BPM_MIN}~${LIMITS.BPM_MAX}보/분만 보낼 수 있어요`;
+/** 원격 보행 시작 전 안전 조건 (정지는 항상 허용). 반환 null=가능, 문장=불가 이유.
+ *  bpm은 보내지 않는 게 기본 (로봇의 고정 박자 사용). 값을 줄 때만 범위 검사 */
+export function rhythmStartBlock(robot, bpm = null){
+  if (bpm !== null && bpm !== undefined && (!Number.isInteger(bpm) || bpm < LIMITS.BPM_MIN || bpm > LIMITS.BPM_MAX))
+    return `박자는 ${LIMITS.BPM_MIN}~${LIMITS.BPM_MAX}보/분만 보낼 수 있어요`;
   if (!robot.status || robot.online !== true) return "로봇이 연결돼 있지 않아요";
+  if (robot.delayed) return "로봇 신호가 늦게 오고 있어요. 잠시 뒤 다시 시도하세요";
   const s = robot.status;
   if (!s.esp32_ok) return "MechDog 몸(ESP32)이 응답하지 않아요";
   if (s.robot_tipped) return "로봇이 넘어져 있어요. 먼저 세워 주세요";
   if (s.mode === "alarm" || s.mode === "medication") return "로봇이 경보·복약 알림 중이에요";
+  if (s.mode === "voice") return "로봇이 발성 훈련 안내 중이에요";
+  if (s.mode === "navigating") return "로봇이 이동 중이에요";
   if (has(s.dog_battery_pct) && s.dog_battery_pct < 20) return "MechDog 배터리가 20% 미만이에요";
   return null;
 }
@@ -188,7 +245,18 @@ export const COMMAND_ERROR = {
   timeout: "로봇이 응답하지 않았어요 (시간 초과). 로봇 상태를 확인하세요.",
   rejected: "로봇이 명령을 거절했어요.",
   network: "인터넷 연결이 끊겨 명령을 보내지 못했어요.",
+  busy: "로봇이 다른 동작(보행·복약 알림 등) 중이라 시작하지 않았어요.",
+  duplicate: "같은 명령이 이미 처리 중이에요 (다른 보호자가 먼저 보냈을 수 있어요).",
 };
+
+/** F4 안내 원격 시작 전 조건. null=가능. 안내형은 마이크를 쓰지 않지만 MP3를 박자음과 같이 쓰므로 대기 중에만 */
+export function voiceGuideStartBlock(robot){
+  if (!robot.status || robot.online !== true || robot.delayed) return "로봇이 연결돼 있지 않아요";
+  const s = robot.status;
+  if (!s.esp32_ok) return "MechDog 몸(ESP32)이 응답하지 않아요";
+  if (s.mode && !["idle", "charging"].includes(s.mode)) return `로봇이 지금 "${MODE_LABEL[s.mode] || s.mode}"이라 시작할 수 없어요`;
+  return null;
+}
 
 // ── 7일 통계 (rpc daily_stats) → 화면 배열 ──
 export function dailyView(stats){
@@ -211,6 +279,7 @@ export function errorMessage(err){
   const code = err?.code, msg = String(err?.message || err || "");
   if (/max 8/.test(msg)) return `복약 알림은 최대 ${LIMITS.DOSES_MAX}개예요`;
   if (/min 1/.test(msg)) return "복약 알림은 최소 1개는 있어야 해요";
+  if (code === "PD_CONFLICT") return "다른 보호자가 방금 먼저 바꿨어요. 최신 값을 불러왔으니 확인한 뒤 다시 저장해 주세요";
   if (code === "23505") return "같은 시각의 복약 알림이 이미 있어요";
   if (code === "23514") return "허용 범위를 벗어난 값이에요";
   if (code === "42501" || /not allowed|permission denied/i.test(msg)) return "권한이 없어요 (돌봄팀에 등록된 계정인지 확인하세요)";

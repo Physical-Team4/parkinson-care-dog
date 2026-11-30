@@ -21,7 +21,7 @@ export class MockStore {
   constructor(demo, {storage = (typeof window !== "undefined" ? safeStorage() : null), now = () => Date.now(),
                      commandDelayMs = COMMAND_DELAY_MS} = {}){
     this.mode = "mock";
-    this.capabilities = {demo: true, rhythmCommands: true};
+    this.capabilities = {demo: true, rhythmCommands: true, voiceGuideCommands: true};
     this.demoData = demo || {doses: [["08:00", "아침 약"]], week: {}, voiceId: {}};
     this.storage = storage; this.now = now; this.commandDelayMs = commandDelayMs;
     this.lastOkAt = 0; this.online = true;
@@ -30,6 +30,8 @@ export class MockStore {
     this.robotNet = true; this.outbox = [];          // 로봇 인터넷 끊김 흉내 (Pi 대기열)
     this.dashboardNet = true;                        // 대시보드 인터넷 끊김 흉내
     this.commandFail = null; this.rhythm = null;     // 리듬 명령 실패 흉내 / 적용된 명령
+    this.inFlight = new Set();                       // 처리 중인 명령 (여러 탭·보호자가 동시에 눌러도 1번만)
+    this.voiceGuide = null;                          // F4 안내 흉내 {step, until}
     this.alertListeners = new Set(); this.poseSubs = new Set();
     this.demo = this._demoApi();
   }
@@ -114,8 +116,13 @@ export class MockStore {
 
   // ── 설정 ──
   async getSettings(){ this._check(); return clone(this.state.settings); }
-  async updateSettings(patch){
+  _conflict(row, expectedUpdatedAt){
+    if (expectedUpdatedAt !== undefined && (row.updated_at ?? null) !== expectedUpdatedAt)
+      throw dbError("PD_CONFLICT", "changed by another user");
+  }
+  async updateSettings(patch, expectedUpdatedAt){
     this._check();
+    this._conflict(this.state.settings, expectedUpdatedAt);
     const range = {target_bpm: [80, 110], target_db: [50, 90], follow_limit_cm: [50, 300]};
     for (const [k, v] of Object.entries(patch)){
       if (!range[k]) throw dbError("42501", "permission denied for column " + k);
@@ -145,10 +152,11 @@ export class MockStore {
     this.state.schedule.push(s); this._save();
     return clone(s);
   }
-  async updateSchedule(id, patch){
+  async updateSchedule(id, patch, expectedUpdatedAt){
     this._check();
     const s = this.state.schedule.find(x => x.id === id);
-    if (!s) throw dbError("PGRST116", "not found");
+    if (!s) throw dbError("PD_CONFLICT", "deleted by another user");
+    this._conflict(s, expectedUpdatedAt);
     if (patch.time_of_day){ patch = {...patch, time_of_day: this._normTime(patch.time_of_day)}; this._uniqueTime(patch.time_of_day, id); }
     Object.assign(s, patch, {updated_at: this._iso()}); this._save();
     return clone(s);
@@ -210,19 +218,45 @@ export class MockStore {
   get poseViewers(){ return this.poseSubs.size; }
 
   // ── 리듬 큐잉 명령 (Mock: 실제 장치 없음) ──
-  async sendRhythmCommand(cmd, {bpm} = {}){
-    await new Promise(r => setTimeout(r, this.commandDelayMs));
-    if (!this.dashboardNet) return {ok: false, error: "network"};
-    const live = this.status && this.robotNet && this.now() - Date.parse(this.status.received_at) <= 10_000;
-    if (!live) return {ok: false, error: "robot_offline"};
-    if (this.commandFail) return {ok: false, error: this.commandFail};
-    if (cmd === "start"){
-      if (!Number.isInteger(bpm) || bpm < 80 || bpm > 110) return {ok: false, error: "rejected"};
-      this.rhythm = {mode: "walking", bpm};
-    } else if (cmd === "stop") this.rhythm = {mode: "idle", bpm: null};
-    else return {ok: false, error: "rejected"};
-    if (this.status) Object.assign(this.status, {mode: this.rhythm.mode, bpm: this.rhythm.bpm});
-    return {ok: true};
+  /** 같은 종류 명령이 처리 중이면 duplicate (Supabase 제안 설계의 "대기 중 명령 1개" 규칙 흉내) */
+  async _command(kind, fn){
+    if (this.inFlight.has(kind)) return {ok: false, error: "duplicate"};
+    this.inFlight.add(kind);
+    try{
+      await new Promise(r => setTimeout(r, this.commandDelayMs));
+      if (!this.dashboardNet) return {ok: false, error: "network"};
+      const live = this.status && this.robotNet && this.now() - Date.parse(this.status.received_at) <= 10_000;
+      if (!live) return {ok: false, error: "robot_offline"};
+      if (this.commandFail) return {ok: false, error: this.commandFail};
+      return fn();
+    } finally { this.inFlight.delete(kind); }
+  }
+  async sendRhythmCommand(cmd, {bpm = null} = {}){
+    return this._command("rhythm", () => {
+      if (cmd === "start"){
+        // bpm 생략 = 로봇 고정 박자 (값 미정이라 Mock은 표시용 null)
+        if (bpm !== null && (!Number.isInteger(bpm) || bpm < 80 || bpm > 110)) return {ok: false, error: "rejected"};
+        if (this.voiceGuide) return {ok: false, error: "busy"};
+        this.rhythm = {mode: "walking", bpm};
+      } else if (cmd === "stop") this.rhythm = {mode: "idle", bpm: null};
+      else return {ok: false, error: "rejected"};
+      if (this.status) Object.assign(this.status, {mode: this.rhythm.mode, bpm: this.rhythm.bpm});
+      return {ok: true};
+    });
+  }
+  /** F4 음성 안내 흉내: 실제 소리 없음. 로봇 mode를 "voice"로 잠깐 바꿔 화면 흐름만 확인 */
+  async sendVoiceGuideCommand(cmd){
+    return this._command("voice_guide", () => {
+      if (cmd === "start"){
+        if (this.rhythm?.mode === "walking" || this.voiceGuide) return {ok: false, error: "busy"};
+        this.voiceGuide = {startedAt: this.now()};
+        if (this.status) this.status.mode = "voice";
+      } else if (cmd === "stop"){
+        this.voiceGuide = null;
+        if (this.status && this.status.mode === "voice") this.status.mode = "idle";
+      } else return {ok: false, error: "rejected"};
+      return {ok: true};
+    });
   }
 
   // ── 시연 패널 · 가상 로봇 ──
@@ -239,6 +273,7 @@ export class MockStore {
         if (!self.robotNet) return false;
         const s = {...row, received_at: self._iso()};
         if (self.rhythm) Object.assign(s, {mode: self.rhythm.mode, bpm: self.rhythm.bpm});
+        if (self.voiceGuide && s.mode === "idle") s.mode = "voice";
         self.status = s;
         self.hist.push({received_at: s.received_at, follow_distance_cm: s.follow_distance_cm ?? null});
         while (self.hist.length && self.now() - Date.parse(self.hist[0].received_at) > 60_000) self.hist.shift();

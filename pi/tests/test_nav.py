@@ -1,0 +1,173 @@
+"""로봇 이동: 마커 하나로 다가가기 (services/nav/approach.py, scripts/nav_approach.py)."""
+import numpy as np
+
+from pi.app.adapters import mock
+from pi.app.adapters.base import MarkerObs
+from pi.app.views import serial_messages as sm
+from pi.scripts.nav_approach import PrintLink, run
+from pi.app.services.nav.approach import ApproachConfig, MarkerApproach
+
+CFG = ApproachConfig(stride_mm=40, align_stride_mm=15, turn_gain_deg=60, max_angle_deg=30, align_tol=0.12,
+                     stop_side_px=200, lost_s=1.5)
+
+
+def mk(cx=0.5, side=100.0, mid=1):
+    c = np.array([[cx - .05, .45], [cx + .05, .45], [cx + .05, .55], [cx - .05, .55]], np.float32)
+    return MarkerObs(mid, c, cx, side, 640, 480)
+
+
+def test_centered_marker_walks_straight():
+    s = MarkerApproach(CFG, 1).step([mk()], 0.0)
+    assert (s.action, s.stride, s.angle) == ("move", 40, 0)
+
+
+def test_marker_on_right_turns_right_slowly():
+    s = MarkerApproach(CFG, 1).step([mk(cx=0.8)], 0.0)
+    assert s.action == "move" and s.angle < 0 and s.stride == 15          # 오른쪽 = 각도 음수 (move()는 왼쪽 +)
+    s = MarkerApproach(CFG, 1).step([mk(cx=0.2)], 0.0)
+    assert s.angle > 0
+
+
+def test_angle_clamped_and_invert():
+    s = MarkerApproach(CFG, 1).step([mk(cx=1.0)], 0.0)
+    assert s.angle == -30
+    inv = ApproachConfig(**{**CFG.__dict__, "invert_turn": True})
+    assert MarkerApproach(inv, 1).step([mk(cx=0.8)], 0.0).angle > 0
+
+
+def test_done_when_big_enough_or_close():
+    assert MarkerApproach(CFG, 1).step([mk(side=210)], 0.0).action == "done"
+    dist = ApproachConfig(**{**CFG.__dict__, "stop_cm": 60, "marker_cm": 15, "focal_px": 900})
+    assert MarkerApproach(dist, 1).step([mk(side=200)], 0.0).action == "move"     # 15*900/200 = 67cm
+    assert MarkerApproach(dist, 1).step([mk(side=230)], 0.0).action == "done"     # 59cm
+
+
+def test_other_ids_ignored_and_lost_after_timeout():
+    a = MarkerApproach(CFG, 1)
+    assert a.step([mk(mid=7)], 0.0).action == "hold"                       # 아직 못 봄 → 찾는 중
+    assert a.step([mk()], 1.0).action == "move"
+    assert a.step([], 2.0).action == "hold"                                # 잠깐 놓침 → 멈춰서 기다림
+    assert a.step([], 2.6).action == "hold"                                # 시작 find_s 안: 앉았다 일어나는 중일 수 있어 기다림
+    t = CFG.find_s + 5
+    assert a.step([mk()], t).action == "move"
+    assert a.step([], t + 1.0).action == "hold"
+    assert a.step([], t + 1.6).action == "lost"                            # 시작 뒤에는 lost_s(1.5초)
+
+
+
+
+def test_run_sends_moves_then_stops_on_arrival():
+    det = mock.MockMarkerDetector([[mk(side=100)], [mk(side=150)], [mk(side=220)]])
+    link, t = PrintLink(), [0.0]
+
+    def clock():
+        return t[0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    reason = run(mock.MockCamera(), det, link, MarkerApproach(CFG, 1), hz=5, ttl_ms=600, max_s=10,
+                 clock=clock, sleep=sleep, out=out.append)
+    kinds = [sm.decode(x)["t"] for x in link.sent]
+    assert reason == "done"
+    assert kinds[0] == "hb" and kinds.count("nav_move") == 2 and kinds[-1] == "nav_stop"
+    move = sm.decode(next(x for x in link.sent if b"nav_move" in x))
+    assert move["ttl_ms"] == 600 and move["stride"] == 40
+
+
+def test_run_brief_miss_sends_nothing():
+    """걷는 중 한 프레임 놓침 → nav_stop을 보내지 않음 (섰다 걸었다 방지, ESP32 ttl이 안전장치)."""
+    det = mock.MockMarkerDetector([[mk(side=100)], [], [mk(side=120)], [mk(side=220)]])
+    link, t = PrintLink(), [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    run(mock.MockCamera(), det, link, MarkerApproach(CFG, 1), hz=5, ttl_ms=600, max_s=10,
+        clock=lambda: t[0], sleep=sleep, out=lambda _: None)
+    kinds = [sm.decode(x)["t"] for x in link.sent if b'"hb"' not in x]
+    assert kinds == ["nav_move", "nav_move", "nav_stop", "nav_stop"]   # 도착 + finally
+
+
+def test_run_stops_on_exception():
+    class Boom(mock.MockCamera):
+        def capture(self):
+            raise RuntimeError("camera")
+    link = PrintLink()
+    reason = run(Boom(), mock.MockMarkerDetector(), link, MarkerApproach(CFG, 1), hz=5, ttl_ms=600, max_s=1,
+                 out=lambda _: None)
+    assert reason == "error" and sm.decode(link.sent[-1])["t"] == "nav_stop"
+
+
+def test_nav_messages():
+    assert sm.decode(sm.nav_move(40, -10, 600)) == {"t": "nav_move", "stride": 40, "angle": -10, "ttl_ms": 600}
+    assert sm.decode(sm.nav_stop()) == {"t": "nav_stop"}
+
+
+def test_never_seen_waits_find_s_then_lost():
+    a = MarkerApproach(CFG, 1)
+    assert a.step([], 0.0).action == "hold" and a.step([], CFG.find_s).action == "hold"
+    assert a.step([], CFG.find_s + 0.1).action == "lost"
+
+
+def test_dry_run_keeps_going_after_lost():
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    reason = run(mock.MockCamera(), mock.MockMarkerDetector(), PrintLink(), MarkerApproach(CFG, 1), hz=5,
+                 ttl_ms=600, max_s=CFG.find_s + 3, clock=lambda: t[0], sleep=sleep, out=out.append,
+                 stop_at_end=False)
+    assert reason == "timeout" and any("lost" in str(x) for x in out)
+
+
+def test_view_payload_has_markers_and_nav_without_image():
+    from pi.app.services.nav.approach import NavStep
+    from pi.scripts.nav_approach import view_payload
+    p = view_payload((640, 480), [mk(cx=0.7, side=150)], 3.2, NavStep("move", 15, -12, {"id": 1}), 4.0)
+    assert p["jpeg"] is None and p["people"] == []
+    assert p["markers"]["list"][0]["id"] == 1 and len(p["markers"]["list"][0]["corners"]) == 4
+    assert p["nav"]["action"] == "move" and p["nav"]["angle"] == -12
+
+
+def test_run_prints_on_change_not_every_frame():
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    run(mock.MockCamera(), mock.MockMarkerDetector(), PrintLink(), MarkerApproach(CFG, 1), hz=5, ttl_ms=600,
+        max_s=CFG.find_s + 5, clock=lambda: t[0], sleep=sleep, out=out.append, stop_at_end=False)
+    lost_lines = [x for x in out if "lost" in str(x)]
+    assert 0 < len(lost_lines) <= 12        # 5초 동안 0.2초마다(25줄)가 아니라 0.5초마다 + 바뀔 때
+
+
+def test_run_calls_on_step_with_frame_size():
+    seen = []
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=250)]]), PrintLink(), MarkerApproach(CFG, 1), hz=5,
+        ttl_ms=600, max_s=1, clock=lambda: t[0], sleep=sleep, out=lambda _: None,
+        on_step=lambda size, step, el: seen.append((size, step.action)))
+    assert seen and seen[0] == ((640, 480), "done")
+
+
+def test_angle_steps_and_stride_hysteresis():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, angle_step_deg=5), 1)
+    s = a.step([mk(cx=0.66)], 0.0)                       # 60 × 0.16 = 9.6 → 10, 치우침 → 15
+    assert (s.stride, s.angle) == (15, -10)
+    assert a.step([mk(cx=0.6)], 0.2).stride == 15        # 0.10: 아직 절반(0.06) 밖 → 그대로 15
+    s = a.step([mk(cx=0.55)], 0.4)
+    assert (s.stride, s.angle) == (40, -5)               # 0.05: 절반 안 → 40, 3 → 5
+
+
+def test_coast_keeps_last_move_then_holds():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, coast_s=1.0), 1)
+    first = a.step([mk(cx=0.5)], 0.0)
+    s = a.step([], 0.6)
+    assert (s.action, s.stride, s.angle) == ("move", first.stride, first.angle) and "coast_s" in s.info
+    assert a.step([], 1.2).action == "hold"                 # coast_s 넘음 → 명령 없음 (ESP32 ttl로 정지)

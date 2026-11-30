@@ -36,10 +36,8 @@ dependencies:
   - pip:
       - mpremote      # ESP32 MicroPython 파일 업로드
       - vosk          # 음성 명령 (한국어 small 모델은 별도 다운로드)
-      # TODO(B): Silero VAD, ECAPA-TDNN 실행 방식 확정 후 추가 (torch vs onnxruntime)
-      #   - onnxruntime        (가벼움, Pi 권장 후보)
-      #   - silero-vad
-      #   - speechbrain        (torch 필요, 무거움)
+      - onnxruntime==1.32.0   # Silero VAD (음성 Phase 4). 모델은 별도 다운로드 (docs/setup.md 5). silero-vad 패키지는 torch를 끌어와서 안 씀
+      # TODO(B): ECAPA-TDNN(F5) 실행 방식 확정 후 추가 (onnxruntime 재사용 우선, speechbrain은 torch 필요)
       # TODO(A): 비전 추론 방식 확정 후 추가
       #   - ultralytics        (학습·변환은 PC에서, Pi는 추론만)
       #   - picamera2 / hailort 은 apt 설치 → docs/setup.md 참고 (여기 넣지 말 것)
