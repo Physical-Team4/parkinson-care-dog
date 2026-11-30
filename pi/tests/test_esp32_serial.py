@@ -135,6 +135,16 @@ def test_open_sets_lines_low_and_clears_old_buffers():
     assert ser.reset_in == 1 and ser.reset_out == 1
 
 
+def test_zero_timeout_still_reads_waiting_bytes():
+    """timeout_s=0 (nav_approach가 매 주기 응답을 비울 때): 이미 들어온 바이트는 읽는다.
+    예전엔 시간 확인을 먼저 해서 한 번도 안 읽었다 (2026-12-01 ack·front_cm을 못 받음)."""
+    link, dev, _ = make_link()
+    dev.incoming = STATUS + b'{"t":"ack","id":3,"ok":true,"front_cm":48.6}\n'
+    assert link.read_message(0.0)["t"] == "status"
+    assert link.read_message(0.0)["front_cm"] == 48.6
+    assert link.read_message(0.0) is None                # 더 없으면 바로 None (기다리지 않음)
+
+
 def test_read_after_unplug_returns_none_and_marks_disconnected():
     link, dev, _ = make_link()
     dev.incoming = STATUS

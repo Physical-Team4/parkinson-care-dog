@@ -142,10 +142,13 @@ class SerialEsp32Link:
                     self._got_message()
                     return msg
                 continue
-            if self._clock() >= deadline:
-                return None
             try:
-                chunk = self._ser.read(self._ser.in_waiting or 1)
+                waiting = self._ser.in_waiting
+                # 이미 들어온 바이트는 timeout_s=0이어도 읽는다 (예전엔 시간 확인을 먼저 해서 0이면 한 번도 안 읽었음,
+                # 2026-12-01 nav_approach에서 ack를 못 받던 원인). 들어온 게 없고 시간이 지났으면 끝.
+                if not waiting and self._clock() >= deadline:
+                    return None
+                chunk = self._ser.read(waiting or 1)
             except self._errors as e:
                 self._drop(e)
                 return None
