@@ -100,6 +100,36 @@ def test_pending_forgotten_by_robot_becomes_missed():
     assert alerts(remote) == ["medication_missed"]                 # 한 번만
 
 
+def test_voice_confirm_records_and_acks_robot():
+    med, remote, sent, _ = make_med(datetime(2026, 11, 27, 8, 2, tzinfo=KST))
+    med.handle({"t": "med_due", "due": "08:00"})
+    assert med.confirm_voice() == "08:00"
+    assert logs(remote)[-1] == ("upsert", "2026-11-27T08:00:00+09:00", "confirmed")
+    assert remote.executed[-1].payload["method"] == "voice"
+    assert sm.decode(sent[-1]) == {"t": "med_ack", "id": 7, "due": "08:00"}
+    n = len(remote.executed)
+    med.handle({"t": "med_missed", "due": "08:00"})                # med_ack가 유실돼 로봇이 missed를 보내도 무시
+    assert len(remote.executed) == n and alerts(remote) == []
+    assert med.confirm_voice() is None                             # 이미 확인 → 대기 없음
+
+
+def test_voice_confirm_without_pending_does_nothing():
+    med, remote, sent, clock = make_med(datetime(2026, 11, 27, 8, 0, tzinfo=KST))
+    assert med.confirm_voice() is None                             # 알림 전 "먹었어"
+    med.handle({"t": "med_due", "due": "08:00"})
+    clock.t += timedelta(minutes=33)                               # 확인 시간 + 여유 지남 → 확인 불가
+    assert med.confirm_voice() is None
+    assert [op for op in remote.executed if op.payload.get("status") == "confirmed"] == [] and sent == []
+
+
+def test_voice_confirm_picks_latest_pending():
+    med, remote, sent, clock = make_med(datetime(2026, 11, 27, 8, 0, tzinfo=KST))
+    med.handle({"t": "med_due", "due": "08:00"})
+    clock.t += timedelta(minutes=10)
+    med.handle({"t": "med_due", "due": "08:10"})
+    assert med.confirm_voice() == "08:10"
+
+
 def test_bad_due_ignored():
     med, remote, _, _ = make_med(datetime(2026, 11, 27, 8, 0, tzinfo=KST))
     for due in (None, "8시", "25:00x", 800):
