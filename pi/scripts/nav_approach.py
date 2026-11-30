@@ -8,6 +8,8 @@
 - 0.2초마다 nav_move(ttl 0.6초)를 다시 보낸다. 스크립트가 멈추거나 죽으면 ESP32가 0.6초 안에 스스로 선다.
 - 도착(마커가 충분히 큼)·놓침(1.5초, 처음에는 10초까지 찾음)·시간 초과·Ctrl+C → nav_stop.
 - --dry-run은 도착·놓침에도 끝내지 않고 --seconds 동안 계속 출력 (로봇을 돌려 가며 방향 확인).
+- --view: 브라우저로 마커 테두리·이동 명령을 본다 (카메라 영상은 보내지 않음, 검은 배경).
+  노트북: ssh -L 8765:127.0.0.1:8765 <user>@<pi> → http://localhost:8765
 - ESP32가 Pi 하트비트를 보고 이동을 허락하므로 1초마다 hb도 보낸다.
 - 영상은 저장·전송하지 않는다 (프레임은 마커 인식 후 바로 버림).
 """
@@ -46,13 +48,15 @@ class PrintLink:
 
 def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: int, max_s: float,
         clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-        out: Callable[[str], None] = print, stop_at_end: bool = True) -> str:
+        out: Callable[[str], None] = print, stop_at_end: bool = True,
+        on_step: Callable[[tuple[int, int], NavStep, float], None] | None = None) -> str:
     """반환: 끝난 이유 (done / lost / timeout / error). stop_at_end=False(--dry-run)면 도착·놓침에도 계속 출력."""
     period = 1.0 / hz
     start = last_hb = last_print = clock()
     link.send(sm.heartbeat())
     reason = "timeout"
     step: NavStep | None = None
+    last_action = None
     try:
         while clock() - start < max_s:
             t0 = clock()
@@ -61,7 +65,8 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
                 last_hb = t0
             frame = camera.capture()
             markers = detector.detect(frame)
-            del frame
+            size = (frame.shape[1], frame.shape[0])
+            del frame                          # 원본 프레임 즉시 폐기
             step = approach.step(markers, t0)
             if step.action == "move":
                 link.send(sm.nav_move(step.stride, step.angle, ttl_ms))
@@ -72,8 +77,11 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
                     out(f"  ESP32 거절: {msg.get('err')}")
                 elif msg.get("t") == sm.STATUS and msg.get("mode"):
                     pass
-            if t0 - last_print >= 0.5 or step.action in ("done", "lost"):
+            if on_step is not None:
+                on_step(size, step, t0 - start)
+            if t0 - last_print >= 0.5 or step.action != last_action:   # 상태가 바뀔 때 + 0.5초마다
                 last_print = t0
+                last_action = step.action
                 out(f"{t0 - start:5.1f}s {step.action:5s} stride={step.stride:3d} angle={step.angle:+3d} {step.info}")
             if step.action in ("done", "lost") and stop_at_end:
                 reason = step.action
@@ -91,6 +99,64 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
     return reason
 
 
+class _RecordingDetector:
+    """마커 인식 결과를 화면용으로 같이 남긴다 (프레임은 보관하지 않음)."""
+
+    def __init__(self, detector) -> None:
+        self.detector = detector
+        self.found: list = []
+
+    @property
+    def last_ms(self) -> float:
+        return self.detector.last_ms
+
+    def detect(self, frame):
+        self.found = self.detector.detect(frame)
+        return self.found
+
+
+def view_payload(size: tuple[int, int], found: list, ms: float, step: NavStep, elapsed: float) -> dict:
+    """pose_viewer.html 형식 + nav (영상 없음)."""
+    w, h = size
+    return {
+        "w": w, "h": h, "fps": 0, "ms": round(ms, 1), "timing": {}, "people": [], "jpeg": None, "judge": None,
+        "markers": {"ms": round(ms, 1), "list": [
+            {"id": m.marker_id, "corners": [[round(float(x), 4), round(float(y), 4)] for x, y in m.corners],
+             "cx": round(m.cx, 3), "side_px": round(m.side_px, 1), "dist_cm": step.info.get("cm"),
+             "bearing_deg": None}
+            for m in found]},
+        "nav": {"t": round(elapsed, 1), "action": step.action, "stride": step.stride, "angle": step.angle,
+                "info": step.info},
+    }
+
+
+def start_view(detector, port: int = 8765):
+    """브라우저 화면 서버 (127.0.0.1만, SSH 터널로 봄). 반환: (기록하는 detector, on_step, server)."""
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from pi.scripts.pose_viewer import Latest, make_handler
+
+    latest = Latest()
+    rec = _RecordingDetector(detector)
+    fps = {"t": time.monotonic(), "n": 0, "v": 0.0}
+
+    def on_step(size, step, elapsed):
+        fps["n"] += 1
+        now = time.monotonic()
+        if now - fps["t"] >= 1.0:
+            fps["v"], fps["t"], fps["n"] = fps["n"] / (now - fps["t"]), now, 0
+        payload = view_payload(size, rec.found, rec.last_ms, step, elapsed)
+        payload["fps"] = round(fps["v"], 1)
+        latest.put(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(latest, False))
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"화면: http://127.0.0.1:{port} (노트북: ssh -L {port}:127.0.0.1:{port} <user>@<pi>)", flush=True)
+    return rec, on_step, server
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--target-id", type=int, help="목표 마커 번호 (없으면 가장 큰 마커)")
@@ -101,6 +167,7 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=60, help="최대 시간 (기본 60초)")
     ap.add_argument("--dry-run", action="store_true", help="MechDog에 보내지 않고 출력만")
     ap.add_argument("--port", help="기본: .env ESP32_SERIAL_PORT")
+    ap.add_argument("--view", action="store_true", help="브라우저 화면 (마커 테두리·이동 명령, 영상 없음). 포트 8765")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     s = load_settings()
@@ -117,6 +184,9 @@ def main() -> None:
     from pi.app.adapters.markers import ArucoMarkerDetector
     camera = PiCamera((s.camera_width, s.camera_height), s.camera_hflip, s.camera_vflip)
     detector = ArucoMarkerDetector(s.marker_dict)
+    on_step, server = None, None
+    if args.view:
+        detector, on_step, server = start_view(detector)
     if args.dry_run:
         link = PrintLink()
     else:
@@ -131,10 +201,12 @@ def main() -> None:
           f"{', 실제로 걷지 않음 (dry-run)' if args.dry_run else ''}. Ctrl+C로 멈춤")
     try:
         run(camera, detector, link, approach, hz=s.nav_hz, ttl_ms=s.nav_ttl_ms, max_s=args.seconds,
-            stop_at_end=not args.dry_run)
+            stop_at_end=not args.dry_run, on_step=on_step)
     finally:
         link.close()
         camera.close()
+        if server is not None:
+            server.shutdown()
 
 
 if __name__ == "__main__":

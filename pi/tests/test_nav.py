@@ -102,3 +102,36 @@ def test_dry_run_keeps_going_after_lost():
                  ttl_ms=600, max_s=CFG.find_s + 3, clock=lambda: t[0], sleep=sleep, out=out.append,
                  stop_at_end=False)
     assert reason == "timeout" and any("lost" in str(x) for x in out)
+
+
+def test_view_payload_has_markers_and_nav_without_image():
+    from pi.app.services.nav.approach import NavStep
+    from pi.scripts.nav_approach import view_payload
+    p = view_payload((640, 480), [mk(cx=0.7, side=150)], 3.2, NavStep("move", 15, -12, {"id": 1}), 4.0)
+    assert p["jpeg"] is None and p["people"] == []
+    assert p["markers"]["list"][0]["id"] == 1 and len(p["markers"]["list"][0]["corners"]) == 4
+    assert p["nav"]["action"] == "move" and p["nav"]["angle"] == -12
+
+
+def test_run_prints_on_change_not_every_frame():
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    run(mock.MockCamera(), mock.MockMarkerDetector(), PrintLink(), MarkerApproach(CFG, 1), hz=5, ttl_ms=600,
+        max_s=CFG.find_s + 5, clock=lambda: t[0], sleep=sleep, out=out.append, stop_at_end=False)
+    lost_lines = [x for x in out if "lost" in str(x)]
+    assert 0 < len(lost_lines) <= 12        # 5초 동안 0.2초마다(25줄)가 아니라 0.5초마다 + 바뀔 때
+
+
+def test_run_calls_on_step_with_frame_size():
+    seen = []
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=250)]]), PrintLink(), MarkerApproach(CFG, 1), hz=5,
+        ttl_ms=600, max_s=1, clock=lambda: t[0], sleep=sleep, out=lambda _: None,
+        on_step=lambda size, step, el: seen.append((size, step.action)))
+    assert seen and seen[0] == ((640, 480), "done")
