@@ -13,7 +13,7 @@
 | Pi 5 액티브 쿨러 | 발열 | FAN |
 | Suptronics X1200 v1.2 (18650 UPS 5V 5A) | Pi 전원, 잔량 | 밑면 포고 핀, 잔량 칩 I²C 0x36, 전원 차단 감지 GPIO6 |
 | 18650 × 2 (무보호, 플랫탑, 3000~3500mAh) | X1200용 | — |
-| USB 핀마이크 | 음성 명령, F4, F5 | Pi USB-A |
+| USB 핀마이크 | 음성 명령, F5 (F4는 안내형이라 안 씀, D-016) | Pi USB-A |
 | HDTOP USB A→C 0.15m | Pi ↔ ESP32 시리얼 | Pi USB-A ↔ ESP32 Type-C |
 | VL53L1X ToF (CJMCU-531) | 뒤따라오는 사용자 거리 | ESP32 포트 1 (IIC2), 0x29 |
 | 레이저 모듈 (Red) | F3 바닥 점 깜빡임 | **미확정** ([decisions.md](decisions.md) D-002) |
