@@ -135,7 +135,7 @@ IDLE ──목적지 요청──▶ LOCATE ──마커 보임──▶ ALIGN �
 | **M0 실측** | 제자리 회전, 회전·직진 속도, 초음파 단위·범위, IMU 기울기, 카메라 높이·화각, 마커 크기별 인식 거리 (§11) | A (+C: 걷기 값) |
 | **M1 마커 인식** | ✅ 2026-11-27: OpenCV 5.1.0 Pi 설치, `adapters/markers.py`(`MarkerDetector` + mock), `pose_viewer --markers`(테두리·번호·한 변 px·가로 위치·인식 ms, 설정 시 거리·방향) | A |
 | **M2 시리얼·안전** | §6 메시지 합의 → `serial-protocol.md` 확정, ESP32에 `nav_*`·초음파 정지·TTL 정지. **2026-11-30 시험 구현 (합의 전)**: `nav_move`·`nav_stop`, TTL·하트비트·기울기·F3 정지 (`esp32/services/nav.py`). 초음파 정지는 M0 후 | A·C·D |
-| **M3 마커 하나로 가기** | LOCATE → ALIGN → APPROACH. **2026-11-30 ALIGN·APPROACH 구현** (`pi/app/services/nav/approach.py`, 개발 스크립트 `python -m pi.scripts.nav_approach --target-id 1`, `--dry-run`). 마커를 못 보면 제자리에서 찾지 않고 멈춤 (회전은 M0 후) | A |
+| **M3 마커 하나로 가기** | LOCATE → ALIGN → APPROACH. **2026-11-30 ALIGN·APPROACH 구현** (`pi/app/services/nav/approach.py`, 개발 스크립트 `python -m pi.scripts.nav_approach --target-id 1`, `--dry-run`). 마커를 못 보면 제자리에서 찾지 않고 멈춤 (회전은 M0 후). **2026-11-30 실기기 3회 모두 도착** (약 1.2m, 시작 cx 0.13~0.67 → 26~39초, 200px에서 정지). 걷는 중 한 프레임씩 자주 놓쳐 섰다 걸었다 → 잠깐 놓침에는 명령을 안 보내도록 수정. 남은 것: 시작 후 약 5초 제자리, 옆으로 치우친 마커를 늦게 맞춤(회전 게인·제자리 회전은 M0 실측 후) | A |
 | **M4 여러 마커 경로** | 연결표·BFS·TURN_NEXT | A |
 | **M5 사람 찾기·지켜보기** | SEARCH/APPROACH_PERSON/WATCH, F6·F7 연동 | A |
 | **M6 앱 연결** | `main.py` 루프·목적지 요청 경로 | A·B·D |

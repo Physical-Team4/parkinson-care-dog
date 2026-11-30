@@ -71,6 +71,19 @@ def test_run_sends_moves_then_stops_on_arrival():
     assert move["ttl_ms"] == 600 and move["stride"] == 40
 
 
+def test_run_brief_miss_sends_nothing():
+    """걷는 중 한 프레임 놓침 → nav_stop을 보내지 않음 (섰다 걸었다 방지, ESP32 ttl이 안전장치)."""
+    det = mock.MockMarkerDetector([[mk(side=100)], [], [mk(side=120)], [mk(side=220)]])
+    link, t = PrintLink(), [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    run(mock.MockCamera(), det, link, MarkerApproach(CFG, 1), hz=5, ttl_ms=600, max_s=10,
+        clock=lambda: t[0], sleep=sleep, out=lambda _: None)
+    kinds = [sm.decode(x)["t"] for x in link.sent if b'"hb"' not in x]
+    assert kinds == ["nav_move", "nav_move", "nav_stop", "nav_stop"]   # 도착 + finally
+
+
 def test_run_stops_on_exception():
     class Boom(mock.MockCamera):
         def capture(self):

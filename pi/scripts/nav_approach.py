@@ -7,6 +7,7 @@
 
 - 0.2초마다 nav_move(ttl 0.6초)를 다시 보낸다. 스크립트가 멈추거나 죽으면 ESP32가 0.6초 안에 스스로 선다.
 - 도착(마커가 충분히 큼)·놓침(1.5초, 처음에는 10초까지 찾음)·시간 초과·Ctrl+C → nav_stop.
+- 잠깐 못 봄(hold)에는 아무것도 안 보냄 → 직전 명령이 ttl 동안 이어지다 ESP32가 스스로 선다 (섰다 걸었다 방지).
 - --dry-run은 도착·놓침에도 끝내지 않고 --seconds 동안 계속 출력 (로봇을 돌려 가며 방향 확인).
 - --view: 브라우저로 마커 테두리·이동 명령을 본다 (카메라 영상은 보내지 않음, 검은 배경).
   노트북: ssh -L 8765:127.0.0.1:8765 <user>@<pi> → http://localhost:8765
@@ -70,8 +71,11 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
             step = approach.step(markers, t0)
             if step.action == "move":
                 link.send(sm.nav_move(step.stride, step.angle, ttl_ms))
-            else:
+            elif step.action in ("done", "lost"):
                 link.send(sm.nav_stop())
+            # hold(잠깐 못 봄)은 아무것도 보내지 않는다: 걷는 중 흔들림으로 한 프레임씩 자주 놓치는데
+            # 그때마다 nav_stop을 보내면 섰다 걸었다를 반복했다 (2026-11-30 실기기). 직전 명령이 ttl_ms 동안
+            # 이어지고, 계속 못 보면 ESP32가 ttl로 스스로 선다. 놓침(lost)·끝에는 nav_stop.
             while (msg := link.read_message(timeout_s=0.0)) is not None:
                 if msg.get("t") == sm.ACK and not msg.get("ok", True):
                     out(f"  ESP32 거절: {msg.get('err')}")
