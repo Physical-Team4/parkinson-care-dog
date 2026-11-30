@@ -162,3 +162,12 @@ def test_angle_steps_and_stride_hysteresis():
     assert a.step([mk(cx=0.6)], 0.2).stride == 15        # 0.10: 아직 절반(0.06) 밖 → 그대로 15
     s = a.step([mk(cx=0.55)], 0.4)
     assert (s.stride, s.angle) == (40, -5)               # 0.05: 절반 안 → 40, 3 → 5
+
+
+def test_coast_keeps_last_move_then_holds():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, coast_s=1.0), 1)
+    first = a.step([mk(cx=0.5)], 0.0)
+    s = a.step([], 0.6)
+    assert (s.action, s.stride, s.angle) == ("move", first.stride, first.angle) and "coast_s" in s.info
+    assert a.step([], 1.2).action == "hold"                 # coast_s 넘음 → 명령 없음 (ESP32 ttl로 정지)

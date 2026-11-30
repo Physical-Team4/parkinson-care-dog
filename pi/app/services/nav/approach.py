@@ -29,11 +29,12 @@ class ApproachConfig:
     find_s: float = 10.0            # 시작 후 한 번도 못 봤을 때 기다리는 시간
     invert_turn: bool = False       # 카메라 방향 때문에 반대로 돌면 true
     angle_step_deg: int = 1         # 각도를 이 단위로 반올림 (명령이 덜 바뀌게 → 걸음 안정)
+    coast_s: float = 0.0            # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
     @classmethod
     def from_settings(cls, s, **override) -> ApproachConfig:
         kw = dict(stride_mm=s.nav_stride_mm, align_stride_mm=s.nav_align_stride_mm,
-                  angle_step_deg=s.nav_angle_step_deg,
+                  angle_step_deg=s.nav_angle_step_deg, coast_s=s.nav_coast_s,
                   turn_gain_deg=s.nav_turn_gain_deg, max_angle_deg=30.0, align_tol=s.nav_align_tol,
                   stop_side_px=s.nav_stop_side_px, stop_cm=s.nav_stop_cm, marker_cm=s.marker_size_cm,
                   focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s)
@@ -56,6 +57,7 @@ class MarkerApproach:
         self._last_seen: float | None = None
         self._start: float | None = None
         self._aligning = False      # 보폭 15(옆으로 치우침) ↔ 40 전환에 여유를 둠 (자주 바뀌면 걸음이 흔들림)
+        self._last_move: NavStep | None = None
 
     def _pick(self, markers: list[MarkerObs]) -> MarkerObs | None:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
@@ -75,7 +77,13 @@ class MarkerApproach:
             # 크게 흔들려 1.5초 넘게 못 볼 수 있다 (2026-11-30 실기기). 못 보는 동안은 명령이 없어 ESP32가 ttl로 선다.
             if now - self._last_seen > cfg.lost_s and now - self._start > cfg.find_s:
                 return NavStep("lost", info={"seen": True})
-            return NavStep("hold", info={"missing_s": round(now - self._last_seen, 2)})
+            missing = round(now - self._last_seen, 2)
+            lm = self._last_move
+            if lm is not None and now - self._last_seen <= cfg.coast_s:
+                # 걸음 흔들림으로 몇 프레임 못 봄 → 멈추지 않고 직전 명령 그대로 (2026-11-30 실기기:
+                # 못 볼 때마다 ttl로 섰다가 다시 출발 → 출발 동작에 카메라가 흔들려 또 놓침이 반복됐다)
+                return NavStep("move", lm.stride, lm.angle, {"coast_s": missing})
+            return NavStep("hold", info={"missing_s": missing})
         self._last_seen = now
         off = m.cx - 0.5
         dist = (estimate_distance_cm(m, cfg.marker_cm, cfg.focal_px)
@@ -84,6 +92,7 @@ class MarkerApproach:
         if dist is not None:
             info["cm"] = round(dist)
         if (dist is not None and dist <= cfg.stop_cm) or (dist is None and m.side_px >= cfg.stop_side_px):
+            self._last_move = None
             return NavStep("done", info=info)
         sign = 1 if cfg.invert_turn else -1
         angle = max(-cfg.max_angle_deg, min(cfg.max_angle_deg, sign * cfg.turn_gain_deg * off))
@@ -95,4 +104,5 @@ class MarkerApproach:
         elif abs(off) < cfg.align_tol / 2:
             self._aligning = False
         stride = cfg.align_stride_mm if self._aligning else cfg.stride_mm
-        return NavStep("move", int(stride), int(angle), info)
+        self._last_move = NavStep("move", int(stride), int(angle), info)
+        return self._last_move
