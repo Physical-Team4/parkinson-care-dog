@@ -76,6 +76,13 @@ def heartbeat() -> bytes:
     return encode(HEARTBEAT)
 
 
+def sound(track: int, msg_id: int) -> bytes:
+    """ESP32 MP3 트랙 재생 (F4 발성 훈련 안내 등, D-016). ESP32는 보행 중이면 ack ok:false err "busy"."""
+    if isinstance(track, bool) or not isinstance(track, int) or track < 1:
+        raise ValueError("track must be an int >= 1")
+    return encode(SOUND, msg_id, track=track)
+
+
 def pi_low(pct: float, msg_id: int) -> bytes:
     """Pi 배터리 부족 → ESP32 경보 모드 준비 + MP3 안내."""
     return encode(PI_LOW, msg_id, pct=round(pct))
