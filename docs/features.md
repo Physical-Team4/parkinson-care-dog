@@ -197,7 +197,7 @@ F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인�
 | Phase 1 | `config.py` 음성 설정, `microphone.py` (흘려 받기, 16kHz 변환), 가짜 마이크 확장, 개발용 레벨 확인 스크립트 | 불필요 |
 | Phase 2 | 경로 분리 + F4 측정·세션 서비스 + `VoiceSession` 생성 테스트. 판정 기준은 설정값(임시), `main.py`에는 연결 안 함 | 불필요 (시도·성공 정의는 미정, todo) |
 | Phase 3 | 시리얼 `stop` → `ack` 대기 (B 담당 Pi 쪽 UART, 메시지 형식은 기존 그대로) | 불필요 |
-| Phase 4 | Silero VAD | 실행 방식 결정·`environment.yml` 추가 시 팀 공지 |
+| Phase 4 | Silero VAD (onnxruntime, `adapters/silero_vad.py` + `services/voice/vad.py`, 개발용 `scripts/vad_check.py`). Vosk·ECAPA 연결은 Phase 5·6 | `environment.yml`에 onnxruntime 추가 → 팀 공지 |
 | Phase 5 | Vosk 명령어 인식 + 명령 분류 (로그만). 보행 중 수신 포함, 보행 중 "출발" 재수신 처리 검토 | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류. 재수신 처리는 C와 |
 | Phase 6 | F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | 실행 방식·저장 위치·등록 시작 위치 결정 후 |
 | Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합 | A·C·D 협의 후. 안전 명령은 맨 나중 |

@@ -247,6 +247,32 @@ class MockMicrophone:
         return out[:n]
 
 
+class MockSpeechProb:
+    """가짜 VAD 모델: 512샘플 RMS가 level 이상이면 1.0, 아니면 0.0. probs를 주면 그 순서대로 돌려준다.
+
+    reset 횟수와 받은 frame 수를 기록한다 (끊김 때 초기화 확인용).
+    """
+    window = 512
+    sample_rate = SPEECH_SAMPLE_RATE
+
+    def __init__(self, level: float = 0.01, probs: list[float] | None = None) -> None:
+        self.level = level
+        self.probs = deque(probs) if probs is not None else None
+        self.resets = 0
+        self.frames = 0
+
+    def prob(self, frame: np.ndarray) -> float:
+        if len(frame) != self.window:
+            raise ValueError("frame length")
+        self.frames += 1
+        if self.probs is not None:
+            return self.probs.popleft() if self.probs else 0.0
+        return 1.0 if float(np.sqrt(np.mean(np.square(frame, dtype=np.float64)))) >= self.level else 0.0
+
+    def reset(self) -> None:
+        self.resets += 1
+
+
 class MockPowerMonitor:
     """값을 바꿔 가며 배터리 정책을 시험한다. power_ok=None이면 GPIO6 미설정 상태."""
 

@@ -97,6 +97,14 @@ class Settings:
     mic_block_s: float = 0.1                # 덩어리 길이
     mic_queue_max_s: float = 2.0            # 안 읽힌 입력이 이보다 쌓이면 오래된 것부터 버림 (dropped_frames로 표시)
     mic_reconnect_interval_s: float = 2.0   # 장치 없음·끊김 → 이 간격으로 다시 열기
+    # 음성 Phase 4 VAD (services/voice/vad.py, adapters/silero_vad.py). 초기값은 제안값, 작은 목소리·짧은 명령·느린 발화에 맞게 .env로
+    vad_model_path: Path | None = None      # 기본 model_dir/silero_vad.onnx (.env VAD_MODEL_PATH, 상대 경로면 model_dir 기준)
+    vad_threshold: float = 0.5              # 말 시작 확률
+    vad_neg_threshold: float = 0.35         # 말하는 중 무음 후보 확률 (시작보다 낮게)
+    vad_min_speech_ms: int = 250            # 이보다 짧은 발화는 버림
+    vad_min_silence_ms: int = 500           # 무음이 이만큼 이어지면 발화 끝 (느린 발화면 늘림)
+    vad_pre_roll_ms: int = 300              # 발화 앞에 붙이는 소리
+    vad_max_utterance_s: float = 6.0        # 한 발화 최대
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
@@ -225,6 +233,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
     pose_hef = Path(env["POSE_HEF"]) if env.get("POSE_HEF") else None
     if pose_hef is not None and not pose_hef.is_absolute():
         pose_hef = model_dir / pose_hef
+    vad_model_path = Path(env.get("VAD_MODEL_PATH") or "silero_vad.onnx")
+    if not vad_model_path.is_absolute():
+        vad_model_path = model_dir / vad_model_path
     return Settings(
         mock_hardware=_bool(env.get("PD_DOG_MOCK_HARDWARE"), default=False),
         supabase_url=env.get("SUPABASE_URL") or None,
@@ -246,6 +257,13 @@ def load_settings(env_file: Path | None = None) -> Settings:
         mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
         mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),
         mic_gain=_float(env.get("MIC_GAIN"), 1.0),
+        vad_model_path=vad_model_path,
+        vad_threshold=_float(env.get("VAD_THRESHOLD"), 0.5),
+        vad_neg_threshold=_float(env.get("VAD_NEG_THRESHOLD"), 0.35),
+        vad_min_speech_ms=_int(env.get("VAD_MIN_SPEECH_MS"), 250),
+        vad_min_silence_ms=_int(env.get("VAD_MIN_SILENCE_MS"), 500),
+        vad_pre_roll_ms=_int(env.get("VAD_PRE_ROLL_MS"), 300),
+        vad_max_utterance_s=_float(env.get("VAD_MAX_UTTERANCE_S"), 6.0),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
     )
