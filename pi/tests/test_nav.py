@@ -171,3 +171,13 @@ def test_coast_keeps_last_move_then_holds():
     s = a.step([], 0.6)
     assert (s.action, s.stride, s.angle) == ("move", first.stride, first.angle) and "coast_s" in s.info
     assert a.step([], 1.2).action == "hold"                 # coast_s 넘음 → 명령 없음 (ESP32 ttl로 정지)
+
+
+def test_align_turns_in_place_with_fixed_angle():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, align_stride_mm=0, align_turn_deg=30), 1)
+    s = a.step([mk(cx=0.7)], 0.0)
+    assert (s.stride, s.angle) == (0, -30)                  # 오른쪽에 있음 → 제자리에서 오른쪽(-)으로
+    assert a.step([mk(cx=0.3)], 0.2).angle == 30
+    s = a.step([mk(cx=0.52)], 0.4)
+    assert s.stride == CFG.stride_mm and abs(s.angle) <= 5  # 가운데로 오면 직진

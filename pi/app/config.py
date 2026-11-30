@@ -195,10 +195,11 @@ class Settings:
     # ── 로봇 이동: 마커 하나로 다가가기 (services/nav/approach.py, scripts/nav_approach.py). ⚠️ 전부 임시값 ──
     nav_hz: float = 5.0                 # nav_move 다시 보내는 주기
     nav_ttl_ms: int = 600               # 이 안에 다음 명령이 없으면 ESP32가 스스로 정지
-    nav_stride_mm: int = 40             # 마커가 가운데일 때 보폭 (천천히)
-    nav_align_stride_mm: int = 15       # 마커가 옆에 있을 때 보폭 (돌면서 조금씩. move(0, 각도) 제자리 회전은 M0 확인 전)
+    nav_stride_mm: int = 25             # 마커가 가운데일 때 보폭. M0(2026-11-30): 25·40 모두 약 3cm/s → 덜 흔들리는 25
+    nav_align_stride_mm: int = 0        # 마커가 옆에 있을 때 보폭. M0: move(0, ±30) ≈ 9°/s 거의 제자리 회전 → 0
+    nav_align_turn_deg: float | None = 30.0   # 정렬 중 고정 회전 각도 (None이면 아래 gain 비례)
     nav_turn_gain_deg: float = 60.0     # 각도 = -gain × (마커 가로 위치 - 0.5). 오른쪽에 있으면 오른쪽(-)으로
-    nav_align_tol: float = 0.12         # 가로 위치가 가운데에서 이만큼 밖이면 보폭 15, 절반 안으로 오면 다시 40
+    nav_align_tol: float = 0.12         # 가로 위치가 가운데에서 이만큼 밖이면 정렬(제자리 회전), 절반 안으로 오면 다시 직진
     nav_coast_s: float = 0.0            # 마커를 잠깐 못 봐도 이 시간까지 직전 명령으로 계속 걷기. 1.0은 더 튀어서 끔 (2026-11-30 실기기)
     nav_angle_step_deg: int = 5        # 각도를 5° 단위로 (0.2초마다 1°씩 바뀌면 걸음이 흔들림, 2026-11-30 실기기)
     nav_stop_side_px: float = 200.0     # 마커 한 변이 이 px 이상이면 도착 (15cm 마커 약 60cm, B 측정 기준 추정)

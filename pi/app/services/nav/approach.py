@@ -29,12 +29,13 @@ class ApproachConfig:
     find_s: float = 10.0            # 시작 후 한 번도 못 봤을 때 기다리는 시간
     invert_turn: bool = False       # 카메라 방향 때문에 반대로 돌면 true
     angle_step_deg: int = 1         # 각도를 이 단위로 반올림 (명령이 덜 바뀌게 → 걸음 안정)
-    coast_s: float = 0.0            # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
+    align_turn_deg: float | None = None   # 정렬 중 고정 회전 각도 (None이면 비례 각도)
+    coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
     @classmethod
     def from_settings(cls, s, **override) -> ApproachConfig:
         kw = dict(stride_mm=s.nav_stride_mm, align_stride_mm=s.nav_align_stride_mm,
-                  angle_step_deg=s.nav_angle_step_deg, coast_s=s.nav_coast_s,
+                  angle_step_deg=s.nav_angle_step_deg, coast_s=s.nav_coast_s, align_turn_deg=s.nav_align_turn_deg,
                   turn_gain_deg=s.nav_turn_gain_deg, max_angle_deg=30.0, align_tol=s.nav_align_tol,
                   stop_side_px=s.nav_stop_side_px, stop_cm=s.nav_stop_cm, marker_cm=s.marker_size_cm,
                   focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s)
@@ -98,11 +99,14 @@ class MarkerApproach:
         angle = max(-cfg.max_angle_deg, min(cfg.max_angle_deg, sign * cfg.turn_gain_deg * off))
         q = max(1, cfg.angle_step_deg)
         angle = q * round(angle / q)
-        # 치우침이 align_tol을 넘으면 천천히(15), 절반 안으로 돌아와야 다시 40 (경계에서 왔다 갔다 방지)
+        # 치우침이 align_tol을 넘으면 정렬(보폭 align_stride_mm), 절반 안으로 돌아와야 다시 직진 (경계에서 왔다 갔다 방지)
         if abs(off) > cfg.align_tol:
             self._aligning = True
         elif abs(off) < cfg.align_tol / 2:
             self._aligning = False
         stride = cfg.align_stride_mm if self._aligning else cfg.stride_mm
+        if self._aligning and cfg.align_turn_deg:
+            # 정렬 중에는 고정 각도로 돈다 (M0: move(0, ±30) ≈ 9°/s 거의 제자리, 2026-11-30). 작은 각도는 회전이 느림
+            angle = (sign if off > 0 else -sign) * min(cfg.align_turn_deg, cfg.max_angle_deg)
         self._last_move = NavStep("move", int(stride), int(angle), info)
         return self._last_move
