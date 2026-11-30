@@ -4,6 +4,7 @@
     python -m pi.scripts.nav_approach --dry-run                 # 걷지 않고 명령만 출력 (카메라·방향 확인)
     python -m pi.scripts.nav_approach --target-id 1             # 1번 마커로 걸어감
     python -m pi.scripts.nav_approach --target-id 1 --stop-px 250 --stride 30 --invert-turn
+    python -m pi.scripts.nav_approach --to bedroom --map pi/config/home_map.example.yaml --seconds 300   # 마커 경로 (M4)
 
 - 0.2초마다 nav_move(ttl 0.6초)를 다시 보낸다. 스크립트가 멈추거나 죽으면 ESP32가 0.6초 안에 스스로 선다.
 - 도착(마커가 충분히 큼)·놓침(1.5초, 처음에는 10초까지 찾음)·시간 초과·Ctrl+C → nav_stop.
@@ -25,6 +26,7 @@ import dataclasses
 import logging
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from pi.app.config import load_settings
 from pi.app.services.nav.approach import ApproachConfig, MarkerApproach, NavStep
@@ -191,7 +193,9 @@ def main() -> None:
     ap.add_argument("--stop-cm", type=float, help="거리로 도착 판단 (MARKER_SIZE_CM·CAMERA_FOCAL_PX 있을 때)")
     ap.add_argument("--stride", type=int, help="보폭 mm (기본: config nav_stride_mm)")
     ap.add_argument("--invert-turn", action="store_true", help="반대 방향으로 돌면 켜기")
-    ap.add_argument("--no-search", action="store_true", help="마커를 못 보면 돌며 찾지 않고 멈춰 기다림")
+    ap.add_argument("--to", help="집 지도 목적지 (방 이름 또는 마커 번호). 마커 여러 개를 이어서 감 (M4)")
+    ap.add_argument("--map", help="집 지도 YAML (기본: .env NAV_HOME_MAP, ~/pd-dog-data/home_map.yaml)")
+    ap.add_argument("--no-search",action="store_true", help="마커를 못 보면 돌며 찾지 않고 멈춰 기다림")
     ap.add_argument("--seconds", type=float, default=60, help="최대 시간 (기본 60초)")
     ap.add_argument("--dry-run", action="store_true", help="MechDog에 보내지 않고 출력만")
     ap.add_argument("--port", help="기본: .env ESP32_SERIAL_PORT")
@@ -208,7 +212,20 @@ def main() -> None:
         cfg = dataclasses.replace(cfg, stop_cm=args.stop_cm)
     if not (cfg.marker_cm and cfg.focal_px):
         cfg = dataclasses.replace(cfg, stop_cm=None)   # 거리 추정 불가 → 크기(px)로 도착
-    approach = MarkerApproach(cfg, args.target_id)
+    if args.to is not None:
+        from pi.app.services.nav.home_map import HomeMap
+        from pi.app.services.nav.route import RouteNavigator
+        map_path = Path(args.map) if args.map else s.nav_home_map
+        if map_path is None or not map_path.is_file():
+            raise SystemExit(f"집 지도 없음: {map_path} (예시: pi/config/home_map.example.yaml, .env NAV_HOME_MAP 또는 --map)")
+        home = HomeMap.load(map_path)
+        try:
+            approach = RouteNavigator(cfg, home, args.to)
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
+        print(f"목적지 {args.to} → 마커 {home.label(approach.goal)} (지도 {map_path})")
+    else:
+        approach = MarkerApproach(cfg, args.target_id)
 
     from pi.app.adapters.camera import PiCamera
     from pi.app.adapters.markers import ArucoMarkerDetector

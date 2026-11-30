@@ -219,6 +219,7 @@ class Settings:
     nav_explore_walk_s: float = 8.0     # 둘러봐도 없으면 앞으로 걷는 시간 (보폭 40 ≈ 6cm/s → 약 50cm). 0이면 걷지 않음
     nav_explore_avoid_s: float = 10.0   # 걷다가 앞 25cm 장애물이면 제자리 회전 시간 (≈ 90°) 후 다시 걷기
     nav_explore_s: float = 180.0        # 찾기 전체 시간 제한 (3분). 못 찾으면 멈춤
+    nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 
     # 주기 (docs/api.md)
@@ -279,6 +280,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         esp32_serial_baud=_int(env.get("ESP32_SERIAL_BAUD"), 115200),
         queue_path=Path(env.get("PD_DOG_QUEUE_PATH") or data_dir / "outbox.db"),
         log_dir=Path(env.get("PD_DOG_LOG_DIR") or data_dir / "logs"),
+        nav_home_map=Path(env.get("NAV_HOME_MAP") or data_dir / "home_map.yaml"),
         model_dir=model_dir,
         pose_hef=pose_hef,
         marker_size_cm=_opt_float(env.get("MARKER_SIZE_CM")),
