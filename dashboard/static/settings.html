@@ -85,11 +85,8 @@ input[type=text],input[type=time],input[type=number]{border:1px solid var(--line
 
 <section class="card">
   <div><div class="fid">F3</div><h2>👣 리듬 큐잉 보행</h2></div>
-  <label class="slider">
-    <span>목표 박자 <span class="muted">· 분당 걸음 수 (80~110)</span></span>
-    <output id="bpmOut"></output>
-    <input type="range" id="bpm" min="80" max="110" step="1">
-  </label>
+  <div class="muted">박자: <b id="fixedBpm">-</b> · 박자는 여기서 바꾸지 않아요 (팀에서 정한 고정 박자를 로봇이 사용).
+    박자음 크기(볼륨)도 로봇 설정을 그대로 써요.</div>
   <label class="slider">
     <span>따라오는 거리 한도 <span class="muted">· 이보다 멀어지면 로봇이 멈춰서 기다려요 (50~300cm)</span></span>
     <output id="followOut"></output>
@@ -99,17 +96,22 @@ input[type=text],input[type=time],input[type=number]{border:1px solid var(--line
 
 <section class="card">
   <div><div class="fid">F4</div><h2>🗣️ 발성 훈련</h2></div>
+  <div class="muted" id="voiceGuideInfo" hidden>지금 발성 훈련은 로봇이 스피커로 <b>안내만</b> 하는 방식이라(팀 결정 D-016) 목소리 크기를 재지 않아요.
+    그래서 목표 목소리 크기는 지금 쓰이지 않아 숨겨 두었어요. 저장돼 있던 값(<b id="voiceKept">-</b>)은 지우지 않고 그대로 둬요.
+    안내 횟수·시간 같은 값은 팀 협의 뒤 로봇 설정에서 정해요.</div>
+  <div id="voiceMeasure">
   <label class="slider">
     <span>목표 목소리 크기 <span class="muted">· 이보다 크게 말해야 로봇이 반응해요 (50~90dB)</span></span>
     <output id="voiceOut"></output>
     <input type="range" id="voice" min="50" max="90" step="1">
   </label>
-  <div class="muted">LSVT LOUD 방식처럼 주마다 조금씩(1~2dB) 올리는 걸 권해요.</div>
+  <div class="muted">LSVT LOUD 방식처럼 주마다 조금씩(1~2dB) 올리는 걸 권해요. 마이크 값은 소음계로 보정하기 전에는 실제 dB와 다를 수 있어요.</div>
+  </div>
 </section>
 
 <div class="save">
   <span id="msg" class="muted" aria-live="polite">불러오는 중…</span>
-  <button class="primary" id="saveBtn" type="button">💾 훈련 목표 저장</button>
+  <button class="primary" id="saveBtn" type="button">💾 설정 저장</button>
 </div>
 </div>
 
@@ -166,13 +168,20 @@ function doseRow(d){
     if (err){ say(err, "err"); return; }
     [save, del, on].forEach(b => b.disabled = true);
     try{
-      const updated = await store.updateSchedule(d.id, patch);
+      const updated = await store.updateSchedule(d.id, patch, d.updated_at ?? null);   // 다른 보호자가 먼저 바꿨으면 PD_CONFLICT
       schedule = schedule.map(x => x.id === d.id ? updated : x).sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
       renderSchedule();
       const fresh = [...$("doses").children][schedule.findIndex(x => x.id === d.id)];
       fresh?.querySelector(".rowmsg")?.replaceChildren(okText);
       fresh?.querySelector(".rowmsg")?.classList.add("ok");
     }catch(e){
+      if (e?.code === "PD_CONFLICT"){   // 최신 일정을 다시 불러와 보여 줌
+        await loadSchedule();
+        const fresh = [...$("doses").children][schedule.findIndex(x => x.id === d.id)];
+        const m = fresh?.querySelector(".rowmsg") || $("newMsg");
+        m.textContent = M.errorMessage(e); m.className = "rowmsg err";
+        return;
+      }
       say("저장 실패: " + M.errorMessage(e), "err");
       [save, del, on].forEach(b => b.disabled = false);
       if (patch.enabled !== undefined) on.checked = d.enabled;
@@ -222,12 +231,19 @@ $("addDose").addEventListener("click", async () => {
 $("newName").addEventListener("keydown", e => { if (e.key === "Enter") $("addDose").click(); });
 
 /* ---------- F3·F4 훈련 목표 (settings) ---------- */
-const SLIDERS = [["bpm", "bpmOut", "보/분", "target_bpm"], ["follow", "followOut", "cm", "follow_limit_cm"], ["voice", "voiceOut", "dB", "target_db"]];
+// 박자(target_bpm)는 화면에서 조절하지 않음 (2026-11-30 팀 요청, 고정 박자). DB 값은 건드리지 않는다.
+// F4 목표 dB는 측정형일 때만 (안내형 D-016에서는 숨기고 저장하지 않음)
+const F4_MEASURE = M.F4.mode === "measure";
+const SLIDERS = [["follow", "followOut", "cm", "follow_limit_cm"], ...(F4_MEASURE ? [["voice", "voiceOut", "dB", "target_db"]] : [])];
+$("voiceMeasure").hidden = !F4_MEASURE;
+$("voiceGuideInfo").hidden = F4_MEASURE;
+$("fixedBpm").textContent = M.RHYTHM_FIXED_BPM ? `${M.RHYTHM_FIXED_BPM}보/분 (고정)` : "로봇에 고정 (값은 팀 확정 전)";
 let saved = null;
 function showSlider(id, out, unit){ $(out).replaceChildren(String($(id).value), el("small", unit)); }
 SLIDERS.forEach(([id, out, unit]) => $(id).addEventListener("input", () => { showSlider(id, out, unit); setMsg("저장하지 않은 변경이 있어요"); }));
 function fill(s){
   saved = s;
+  $("voiceKept").textContent = s.target_db + "dB";
   SLIDERS.forEach(([id, out, unit, key]) => { $(id).value = s[key]; showSlider(id, out, unit); });
   setMsg(s.updated_at ? `마지막 저장: ${new Date(s.updated_at).toLocaleString("ko-KR")}` : "아직 저장한 적 없어요 (기본값)");
 }
@@ -246,9 +262,13 @@ $("saveBtn").addEventListener("click", async () => {
   if (!Object.keys(patch).length){ setMsg("바뀐 값이 없어요"); return; }
   $("saveBtn").disabled = true;
   try{
-    fill(await store.updateSettings(patch));
+    // 불러온 뒤 다른 보호자가 먼저 저장했으면 덮어쓰지 않음 (다중 사용자)
+    fill(await store.updateSettings(patch, saved.updated_at ?? null));
     setMsg("✓ 저장했어요. 로봇이 다음에 설정을 가져갈 때 반영돼요.", "ok");
-  }catch(e){ setMsg("저장 실패: " + M.errorMessage(e), "err"); }
+  }catch(e){
+    if (e?.code === "PD_CONFLICT"){ await loadSettings(); setMsg(M.errorMessage(e), "err"); }
+    else setMsg("저장 실패: " + M.errorMessage(e), "err");
+  }
   $("saveBtn").disabled = false;
 });
 

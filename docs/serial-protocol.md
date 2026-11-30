@@ -33,11 +33,15 @@
 | `pi_low` | `pct` (int) | Pi 배터리 20% 미만 (값은 `pi/app/config.py`). 한 번만 보내고, 회복·충전 후 다시 내려가면 또 보냄. ESP32는 "충전해 주세요" 소리 1번 (`MP3_TRACK_PI_LOW`, None이면 내장 부저) | B·D |
 | `shutdown` | `reason` (`"battery"` / `"power_loss"`) | Pi가 곧 안전 종료. ESP32는 종료 소리 1번 (`MP3_TRACK_SHUTDOWN`, None이면 부저) + **받는 즉시 Pi 무응답으로 처리** → 이후 `touch_sos`·`med_missed`는 현장 경보 (D-001). 꺼지는 중에 `hb`가 더 와도 무응답 유지, `hb`가 5초 넘게 끊겼다가 다시 오면(재부팅) 정상 | B·D |
 
+- `sound` 처리 (2026-11-30, D): ESP32 `controllers/serial_cmd.py` `play_sound` 구현, F4 발성 훈련 안내에 사용 (D-016). `track`은 1 이상 정수.
+  보행 중이면 `ack ok:false err:"busy"`(박자음 보호), 정수가 아니면 `"bad track"`, MP3 모듈이 없으면 `"no mp3"`.
+  `ack ok`는 재생 명령을 모듈에 보냈다는 뜻이고 재생이 끝났는지는 알 수 없다. Pi 형식 `sm.sound(track, id)`.
+
 ## ESP32 → Pi
 
 | t | 필드 | 설명 | 주기 |
 |---|---|---|---|
-| `status` | `mode`, `dog_battery_pct`, `follow_distance_cm`, `laser_on`, `bpm`, `robot_tipped` | Pi가 대시보드 `status`에 합쳐 보냄 | 1초 |
+| `status` | `mode`, `dog_battery_pct`, `follow_distance_cm`, `laser_on`, `bpm`, `robot_tipped` (+ 진단용 `dog_battery_mv`) | Pi가 대시보드 `status`에 합쳐 보냄. `dog_battery_mv`(2026-11-30 추가)는 잔량·충전 판정에 쓴 전압 중앙값 — Pi는 아직 대시보드로 보내지 않음(DB 열 없음), 시리얼 모니터로 충전기 실측할 때 사용 | 1초 |
 | `touch_sos` | — | F2 터치 3초 | 발생 시 |
 | `med_due` | `due` | F1 복약 시간 도래 | 발생 시 |
 | `med_ok` | `due`, `method`:"touch" | F1 터치로 확인 | 발생 시 |
@@ -54,6 +58,9 @@
   - 대기 중 짧은 터치 → `med_ok`(`method:"touch"`). Pi의 `med_ack`(음성)는 대기만 끝내고 `med_ok`는 보내지 않는다 (Pi가 이미 앎).
   - `MED_CONFIRM_TIMEOUT_MS`(30분) 안에 확인이 없거나 다음 복약 시각이 먼저 오면 `med_missed`. 이때 Pi 무응답이면 현장 경보.
 - `dog_battery_pct`: MechDog 배터리 전압을 2S 기준 약 6.4V = 0%, 8.4V = 100%로 직선 변환 (두 값은 `esp32/config.py`).
+  2026-11-30: 1초마다 읽어 최근 15초 값의 **중앙값**으로 계산하고, 2%p 이상 바뀔 때만 새 값 (`DOG_BATTERY_WINDOW_MS`·`_HYSTERESIS_PCT`).
+  예전에는 5초마다 한 번 읽은 값을 그대로 써서 서보 순간 전압 강하·잡음에 10%p 넘게 흔들렸다. 15초 안에 읽은 값이 없으면 `null` (예전 값 유지 안 함).
+  `charging`(외부 전원) 판정도 같은 중앙값으로 → 한 번 튄 값으로 깜빡이지 않음. **충전 신호선이 없어** 만충 LiPo(8.4V)와 충전 중은 구분 못 함 ([todo.md](todo.md) "MechDog 충전 감지").
   전압은 펌웨어 `Hiwonder.Battery_power()`(mV, 2026-11-27 확인). `DOG_BATTERY_MAX_VALID_MV`(8.9V)보다 높으면 LiPo가 아닌 외부 전원(보조배터리 등)으로 보고 `null` ([mechdog-motion.md](mechdog-motion.md#배터리-전압)).
 - `robot_tipped` (`esp32/services/tilt.py`): IMU `read_angle()` 기울기 X(좌우)나 Y(앞뒤)가 `TIP_ANGLE_DEG`(45°) 이상인 상태가
   `TIP_HOLD_MS`(1초) 이어지면 true, 둘 다 `TIP_CLEAR_DEG`(30°) 미만으로 `TIP_CLEAR_MS`(2초) 이어지면 false (잠깐 들거나 부딪힌 것은 무시).

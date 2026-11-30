@@ -9,7 +9,9 @@
 |---|---|---|
 | settings 키 이름 | 원래 명세의 JSON 키 확인 필요. 지금은 DB 컬럼 이름(`medication_times`, `target_bpm`, `target_db`, `follow_limit_cm`) 가정 | `fetch_settings()`, 대시보드 |
 | 알림 합침 기준 | 제안: 같은 source 최근 알람의 `occurred_at`부터 창 안이면 합침. 낙상류는 확인 안 된 알람에만, "N분에 1번"류는 확인된 알람에도 | `report_alert()` |
-| 과열·연결 끊김 알람 심각도 | 임시 warning, 재알림 5분 (`alert_rules.provisional=true`) | `alert_rules` 값만 수정 |
+| 과열·연결 끊김 알람 심각도 | 임시 warning, 재알림 5분 (`alert_rules.provisional=true`). 연결 끊김은 006부터 기준 30초(`after_seconds`)·끊김 구간당 1건 (2026-11-30) | `alert_rules` 값만 수정 |
+| 006 실기기 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-30, [decisions.md](decisions.md) DB 적용 기록). 남은 것: Pi 연결 상태로 장시간 오알람 0건, 앱 정지 30초 뒤 1건만 생기는지 실기기 확인. 예전 규칙으로 쌓인 `disconnected` 알람 1012건(미확인 83) 정리 여부 | 연결 끊김 오알람·중복 |
+| 대시보드→로봇 명령 통로 | 없음 (리듬 큐잉 시작/정지, F4 안내 시작). 제안 초안 [proposals/2026-11-30-robot-commands.md](proposals/2026-11-30-robot-commands.md) (`robot_commands` 표 + Pi 조회). 마이그레이션·Pi 연결은 B·C 합의 후 | 대시보드 원격 버튼 (지금 "미연동") |
 | F5 인식 성공률 정의 | 지금은 `accepted / 전체 시도`. 정답 화자를 모르므로 오인식 미반영 → B와 합의 | `daily_speaker` |
 
 ## Supabase 관련
@@ -99,4 +101,7 @@
 | F1 복약 안내음·반복 | `MP3_TRACK_MEDICATION`·`MP3_TRACK_ALARM` 트랙 번호 미정 (None → 소리 없이 메시지만). 안내음을 1번만 낼지, 확인 전까지 몇 분마다 반복할지 결정 | D | F1 어르신이 못 들을 때 |
 | ESP32 `pi_low`·`shutdown` 소리 | 구현됨 (2026-11-27, `esp32/services/sounds.py`): MP3 트랙이 None이면 내장 부저로 대신 (Pi 무응답 경보 포함). 남은 것: SD 카드 안내 음성 트랙 번호(`MP3_TRACK_ALARM`·`_PI_LOW`·`_SHUTDOWN`), 부저 경보 음량 실사용 확인 | D | F1·F2 경보 |
 | ESP32 USB 분리 시 Pi 앱 종료 | 2026-11-28 실기기 확인: USB 분리·MechDog 전원 끔 → `esp32_serial.read_message()`의 `SerialException`이 `pi/main.py`에서 처리되지 않아 앱 종료 (재현 2회). 기대: 앱 유지 + `esp32_ok=false` 보고 + 재연결. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 5-1·6-1 | B | 대시보드 연결 표시, Pi 기능 전체 |
-| MechDog 충전 감지 | 2026-11-28 실기기 확인: 충전기 연결해도 `mode=idle`·잔량 숫자 유지 → #40 "충전 중" 표시 안 됨. 8900mV 기준 미달 추정(mV 미측정). 배터리 %가 2초 사이 10%p 이상 흔들림. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 4-3·6-2 | D | 대시보드 충전·배터리 표시, `battery_low` |
+| MechDog 충전 감지 | 2026-11-28 실기기 확인: 충전기 연결해도 `mode=idle`·잔량 숫자 유지 → #40 "충전 중" 표시 안 됨. 8900mV 기준 미달 추정(mV 미측정). 배터리 %가 2초 사이 10%p 이상 흔들림. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 4-3·6-2. **2026-11-30 (D)**: % 흔들림은 중앙값·히스테리시스로 수정(실기기 재확인 필요). 충전은 전압으로만 추정 중이라 근본적으로 불확실 → **필요한 데이터**: ① 충전기 연결 시·분리 시·만충 시 `status.dog_battery_mv` 실측 (진단 필드 추가함), ② 충전 회로의 충전 상태 신호(충전 IC STAT 핀 또는 충전 단자 전압 감지)를 읽을 수 있는지 Hiwonder 회로도·위키 확인, ③ 가능하면 `status.dog_charging`(bool) 별도 필드 + `robot_status` 열 (serial·DB·Pi 함께 변경, B와 합의). 그 전까지 대시보드는 "충전 중 (외부 전원 감지)"로만 표시 | D | 대시보드 충전·배터리 표시, `battery_low` |
+| F4 안내 MP3 문구·번호 | 정할 것: 파일 번호(`F4_GUIDE_TRACK_*`), 문구, 횟수·발성 대기·쉬기 시간, 안내 음성 길이(`F4_GUIDE_PROMPT_S`, 마이크 무시 구간), 시작 트리거(음성·대시보드·터치). 성공·재시도 문구는 측정형(보류)에서만. 목록: [dashboard/progress.md](../dashboard/progress.md) 2026-11-30 절 | B·C·D | F4 |
+| 리듬 큐잉 고정 박자 | 대시보드 박자 조절 제거 (2026-11-30). 고정값 미정: `esp32/mainboard.py` `RHYTHM_BPM=50`, `esp32/config.py` `BPM_DEFAULT=96`, DB `settings.target_bpm` 기본 96·CHECK 80~110, Pi `sm.walk` 80~110. 50이면 DB·Pi 범위와 충돌. 음성 "출발"은 `target_bpm`을 쓰기로 함(D-015) → 확정되면 `dashboard/static/js/model.js` `RHYTHM_FIXED_BPM`과 로봇 값을 같게 | C (+D) | F3 |
+| 복약 OFF 경계 상황 | ① 알림 중(pending)인 복약을 OFF로 바꿔도 그 회차는 30분 뒤 미확인이 될 수 있음 (ESP32가 진행 중 대기를 유지). ② Pi가 부팅 때 인터넷이 없어 설정을 못 받으면 ESP32는 기본 시각(`MED_TIMES_DEFAULT` 4개)으로 알림 → 대시보드에서 OFF여도 울릴 수 있음. 동작 방식 결정 필요 | D (+B) | F1 |

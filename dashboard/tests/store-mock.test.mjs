@@ -107,6 +107,50 @@ test("리듬 큐잉 명령: 성공·로봇 오프라인·실패·범위", async 
   assert.equal((await store.sendRhythmCommand("stop")).error, "robot_offline");
 });
 
+test("리듬 큐잉: bpm 없이 시작 = 로봇 고정 박자", async () => {
+  const {store} = make();
+  store.demo.pushStatus({esp32_ok: true, mode: "idle"});
+  assert.deepEqual(await store.sendRhythmCommand("start"), {ok: true});
+  assert.equal((await store.robotLatest()).mode, "walking");
+});
+
+test("다중 사용자: 같은 명령을 동시에 눌러도 1번만 처리 (나머지 duplicate)", async () => {
+  const store = new MockStore(DEMO, {storage: null, commandDelayMs: 30});
+  store.demo.pushStatus({esp32_ok: true, mode: "idle"});
+  const r = await Promise.all([store.sendRhythmCommand("start"), store.sendRhythmCommand("start"), store.sendRhythmCommand("start")]);
+  assert.equal(r.filter(x => x.ok).length, 1);
+  assert.equal(r.filter(x => x.error === "duplicate").length, 2);
+  assert.deepEqual(await store.sendRhythmCommand("stop"), {ok: true});   // 끝난 뒤에는 다시 보낼 수 있음
+});
+
+test("F4 안내 명령(Mock): 대기 중 시작 → mode voice, 보행 중엔 busy, 멈춤 → idle", async () => {
+  const {store} = make();
+  store.demo.pushStatus({esp32_ok: true, mode: "idle"});
+  assert.deepEqual(await store.sendVoiceGuideCommand("start"), {ok: true});
+  assert.equal((await store.robotLatest()).mode, "voice");
+  assert.equal((await store.sendRhythmCommand("start")).error, "busy");
+  assert.deepEqual(await store.sendVoiceGuideCommand("stop"), {ok: true});
+  assert.equal((await store.robotLatest()).mode, "idle");
+  await store.sendRhythmCommand("start");
+  assert.equal((await store.sendVoiceGuideCommand("start")).error, "busy");
+});
+
+test("다중 사용자: 불러온 뒤 다른 보호자가 먼저 저장했으면 덮어쓰지 않음 (PD_CONFLICT)", async () => {
+  const {store, clock} = make();
+  const a = await store.getSettings(), b = await store.getSettings();       // 두 보호자가 같은 값을 불러옴
+  const saved = await store.updateSettings({follow_limit_cm: 200}, a.updated_at);
+  clock.advance(1);
+  await assert.rejects(store.updateSettings({follow_limit_cm: 120}, b.updated_at), e => e.code === "PD_CONFLICT");
+  assert.equal((await store.getSettings()).follow_limit_cm, 200);
+  assert.equal((await store.updateSettings({follow_limit_cm: 120}, saved.updated_at)).follow_limit_cm, 120);   // 새로 불러오면 저장됨
+  const [d] = await store.listSchedule();
+  clock.advance(1);
+  await store.updateSchedule(d.id, {name: "A가 바꿈"}, d.updated_at);
+  await assert.rejects(store.updateSchedule(d.id, {enabled: false}, d.updated_at), e => e.code === "PD_CONFLICT");
+  assert.equal((await store.listSchedule())[0].enabled, true);
+  await assert.rejects(store.updateSchedule(999, {name: "x"}, null), e => e.code === "PD_CONFLICT");   // 다른 사람이 지운 줄
+});
+
 test("daily_stats 형식 그대로 (7일, 복약은 일정 기준 예시 기록)", async () => {
   const {store} = make();
   const st = await store.dailyStats(7);

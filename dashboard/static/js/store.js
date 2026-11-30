@@ -5,12 +5,13 @@
 //   session() signIn(email, pw) signOut() isCareTeam()
 //   listAlerts() ackAlert(id, note) onAlertsChange(cb, onStatus) → unsubscribe()
 //   robotLatest() followHistory(sinceMs)
-//   getSettings() updateSettings(patch)
-//   listSchedule() addSchedule(row) updateSchedule(id, patch) deleteSchedule(id)
+//   getSettings() updateSettings(patch, expectedUpdatedAt?)        (expectedUpdatedAt가 다르면 code "PD_CONFLICT")
+//   listSchedule() addSchedule(row) updateSchedule(id, patch, expectedUpdatedAt?) deleteSchedule(id)
 //   medicationLogs(sinceIso) dailyStats(days) alertsSince(sinceIso)
 //   subscribePose({onPose, onState}) → {close()}       (자세 보기를 열었을 때만)
-//   sendRhythmCommand(cmd, {bpm}) → {ok, error?}        ("start" | "stop")
-//   mode ("supabase" | "mock"), capabilities {demo, rhythmCommands}, lastOkAt, online
+//   sendRhythmCommand(cmd, {bpm?}) → {ok, error?}       ("start" | "stop", bpm 생략 = 로봇 고정 박자)
+//   sendVoiceGuideCommand(cmd) → {ok, error?}           (F4 안내 "start" | "stop")
+//   mode ("supabase" | "mock"), capabilities {demo, rhythmCommands, voiceGuideCommands}, lastOkAt, online
 
 export async function createStore(){
   const cfg = window.PD_CONFIG || {dataSource: "mock"};

@@ -3,7 +3,14 @@
 #   실기기 (2026-11-27): 보조배터리(12V 출력)로 켰을 때 12660으로 고정 → LiPo가 아니면 잔량을 알 수 없음.
 # 변환: DOG_BATTERY_EMPTY_MV = 0%, DOG_BATTERY_FULL_MV = 100% 직선. DOG_BATTERY_MAX_VALID_MV보다 높으면
 #   LiPo가 아닌 외부 전원으로 보고 None ("데이터 없음") — 100%로 잘못 보이지 않게.
-# 읽기는 DOG_BATTERY_READ_MS마다 한 번만 (status는 1초마다지만 전압은 천천히 변함).
+#
+# 흔들림 줄이기 (2026-11-30, D): 실기기에서 %가 2초 사이 10%p 넘게 오르내림 (validation 2026-11-28 6-2).
+#   원인: 5초마다 전압을 한 번만 읽어 그대로 %로 바꿈 → 서보가 움직이는 순간의 전압 강하·측정 잡음이 그대로 보임.
+#   1. DOG_BATTERY_READ_MS마다 읽어 최근 DOG_BATTERY_WINDOW_MS 안의 값만 모은다 (읽기 실패는 넣지 않음).
+#   2. 그 중앙값(median)으로 %·외부 전원을 판단한다 → 순간 튐 하나는 무시된다.
+#   3. %는 DOG_BATTERY_HYSTERESIS_PCT 이상 바뀔 때만 새 값으로 (1%p 사이 깜빡임 방지).
+#   4. 창 안에 읽은 값이 하나도 없으면 None — 예전 값이나 지어낸 값을 보내지 않는다.
+# 실제 잔량 곡선이 직선이 아니고(LiPo), 보행 중 전압은 낮게 나온다 → %는 추정치. 멀티미터 비교는 docs/todo.md.
 import utime
 
 import config
@@ -20,6 +27,17 @@ def to_pct(mv):
     return int(round(max(0, min(100, pct))))
 
 
+def median(values):
+    """값 목록의 중앙값 (짝수 개면 가운데 두 값의 평균, 정수). 빈 목록이면 None."""
+    if not values:
+        return None
+    s = sorted(values)
+    n = len(s)
+    if n % 2:
+        return s[n // 2]
+    return (s[n // 2 - 1] + s[n // 2]) // 2
+
+
 class Battery:
     def __init__(self, log=None):
         self._read = None
@@ -30,39 +48,53 @@ class Battery:
             self._read = None
         self._log = log
         self._at = None
-        self._mv = None
+        self._samples = []          # [(ticks, mV), ...] 최근 창 안의 읽은 값
+        self._shown = None          # 마지막으로 보낸 % (히스테리시스 기준)
         self._warned = None
 
-    def mv(self, now):
+    def _sample(self, now):
         if self._read is None:
-            return None
+            return
         if self._at is None or utime.ticks_diff(now, self._at) >= config.DOG_BATTERY_READ_MS:
             self._at = now
             try:
-                self._mv = int(self._read())
+                self._samples.append((now, int(self._read())))
             except Exception:
-                self._mv = None
-        return self._mv
+                pass                # 읽기 실패는 버림. 창 안에 값이 없으면 None이 된다
+        window = config.DOG_BATTERY_WINDOW_MS
+        self._samples = [(t, v) for (t, v) in self._samples if utime.ticks_diff(now, t) < window]
+
+    def mv(self, now):
+        """최근 창 안 전압의 중앙값 (mV). 읽은 값이 없으면 None."""
+        self._sample(now)
+        return median([v for (_, v) in self._samples])
 
     def external_power(self, now):
-        """충전기·보조배터리 등 외부 전원이 꽂혀 있으면 True (전압 > DOG_BATTERY_MAX_VALID_MV)."""
+        """충전기·보조배터리 등 외부 전원이 꽂혀 있으면 True (중앙값 전압 > DOG_BATTERY_MAX_VALID_MV).
+        ESP32에는 충전 신호선이 없어 전압으로만 추정한다 → 만충 LiPo(8.4V)와 충전 중(8.4V)은 구분 못 함."""
         mv = self.mv(now)
         max_valid = config.DOG_BATTERY_MAX_VALID_MV
         return mv is not None and max_valid is not None and mv > max_valid
 
     def pct(self, now):
         mv = self.mv(now)
-        pct = to_pct(mv)
+        raw = to_pct(mv)
+        if raw is None:
+            self._shown = None
+        elif self._shown is None or abs(raw - self._shown) >= config.DOG_BATTERY_HYSTERESIS_PCT:
+            self._shown = raw
         # 처음 한 번, 그리고 상태가 바뀔 때만 경고 (매초 출력 금지)
         reason = None
-        if mv is None:
+        if self._read is None:
+            reason = "no Hiwonder.Battery_power"
+        elif mv is None:
             reason = "no reading"
         elif config.DOG_BATTERY_EMPTY_MV is None or config.DOG_BATTERY_FULL_MV is None:
             reason = "DOG_BATTERY_*_MV None"
-        elif pct is None:
+        elif raw is None:
             reason = "external power? " + str(mv) + "mV > DOG_BATTERY_MAX_VALID_MV"
         if reason != self._warned:
             self._warned = reason
             if reason and self._log:
                 self._log("warn: battery pct off (" + reason + ")")
-        return pct
+        return self._shown
