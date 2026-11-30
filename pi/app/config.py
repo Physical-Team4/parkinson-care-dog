@@ -206,7 +206,10 @@ class Settings:
     nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
     nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
     nav_search_turn_deg: float | None = 30.0   # 마커를 1.5초 못 보면 제자리에서 이 각도로 돌며 찾기 (마지막으로 본 쪽으로). None = 끔
-    nav_search_s: float = 45.0          # 찾기 최대 시간 (M0: 약 9°/s → 45초 ≈ 한 바퀴). 못 찾으면 멈춤
+    nav_search_s: float = 40.0          # 한 번 둘러보기(제자리 회전) 시간 (M0: 약 9°/s → 40초 ≈ 한 바퀴)
+    nav_explore_walk_s: float = 8.0     # 둘러봐도 없으면 앞으로 걷는 시간 (보폭 40 ≈ 6cm/s → 약 50cm). 0이면 걷지 않음
+    nav_explore_avoid_s: float = 10.0   # 걷다가 앞 25cm 장애물이면 제자리 회전 시간 (≈ 90°) 후 다시 걷기
+    nav_explore_s: float = 180.0        # 찾기 전체 시간 제한 (3분). 못 찾으면 멈춤
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 
     # 주기 (docs/api.md)

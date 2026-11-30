@@ -219,3 +219,53 @@ def test_search_turns_in_place_until_found_then_approaches():
     s = a.step([], 6.0)
     assert (s.stride, s.angle) == (0, -30)                       # 놓친 쪽(오른쪽)으로 찾기
     assert a.step([], 6.0 + 46).action == "lost"                 # 한 바퀴 넘게 못 찾음
+
+
+def test_explore_scan_walk_avoid_cycle():
+    import dataclasses
+    cfg = dataclasses.replace(CFG, search_turn_deg=30, search_s=40, explore_walk_s=8, explore_avoid_s=10,
+                              explore_s=180)
+    a = MarkerApproach(cfg, 1)
+    a.step([], 0.0)
+    s = a.step([], 2.0)
+    assert s.info["search"] == "scan" and (s.stride, s.angle) == (0, 30)        # 둘러보기
+    s = a.step([], 43.0)
+    assert s.info["search"] == "walk" and (s.stride, s.angle) == (CFG.stride_mm, 0)   # 한 바퀴 뒤 걷기
+    a.on_reject("obstacle", 45.0)
+    s = a.step([], 45.2)
+    assert s.info["search"] == "avoid" and s.stride == 0                      # 장애물 → 돌기
+    assert a.step([], 55.5).info["search"] == "walk"                           # 10초 돈 뒤 다시 걷기
+    assert a.step([], 64.0).info["search"] == "scan"                           # 8초 걸은 뒤 다시 둘러보기
+    assert a.step([mk(cx=0.5)], 70.0).info.get("search") is None              # 찾으면 다가가기
+    a.step([], 72.0)
+    assert a.step([], 72.0 + 181).action == "lost"                             # 다시 찾기 3분 초과
+
+
+def test_run_passes_obstacle_to_approach():
+    class Rec(MarkerApproach):
+        got = []
+
+        def on_reject(self, err, now):
+            self.got.append(err)
+
+    class AckLink(PrintLink):
+        def __init__(self):
+            super().__init__()
+            self.inbox = []
+
+        def send(self, line):
+            super().send(line)
+            m = sm.decode(line)
+            if m.get("t") == "nav_move":
+                self.inbox.append({"t": "ack", "id": m["id"], "ok": False, "err": "obstacle"})
+
+        def read_message(self, timeout_s):
+            return self.inbox.pop(0) if self.inbox else None
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    a = Rec(CFG, 1)
+    run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 5), AckLink(), a, hz=5, ttl_ms=600, max_s=1,
+        clock=lambda: t[0], sleep=sleep, out=lambda _: None)
+    assert "obstacle" in a.got

@@ -31,7 +31,10 @@ class ApproachConfig:
     angle_step_deg: int = 1         # 각도를 이 단위로 반올림 (명령이 덜 바뀌게 → 걸음 안정)
     align_turn_deg: float | None = None   # 정렬 중 고정 회전 각도 (None이면 비례 각도)
     search_turn_deg: float | None = None   # 마커를 못 보면 제자리에서 이 각도로 돌며 찾기 (None이면 끔 → 멈춰 기다림)
-    search_s: float = 45.0          # 찾기 최대 시간 (M0: 약 9°/s → 45초 ≈ 한 바퀴). 넘으면 놓침
+    search_s: float = 45.0          # 한 번 둘러보기(제자리 회전) 시간 (M0: 약 9°/s → 40초 ≈ 한 바퀴)
+    explore_walk_s: float = 0.0     # 둘러봐도 없으면 이만큼 앞으로 걷고 다시 둘러보기. 0이면 둘러보기 한 번 뒤 놓침
+    explore_avoid_s: float = 10.0   # 걷다가 앞 장애물(ESP32 "obstacle")이면 이만큼 제자리 회전 후 다시 걷기 (≈ 90°)
+    explore_s: float = 180.0        # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
     @classmethod
@@ -41,7 +44,9 @@ class ApproachConfig:
                   turn_gain_deg=s.nav_turn_gain_deg, max_angle_deg=30.0, align_tol=s.nav_align_tol,
                   stop_side_px=s.nav_stop_side_px, stop_cm=s.nav_stop_cm, marker_cm=s.marker_size_cm,
                   focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s,
-                  search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s)
+                  search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s,
+                  explore_walk_s=s.nav_explore_walk_s, explore_avoid_s=s.nav_explore_avoid_s,
+                  explore_s=s.nav_explore_s)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -63,7 +68,17 @@ class MarkerApproach:
         self._aligning = False      # 보폭 15(옆으로 치우침) ↔ 40 전환에 여유를 둠 (자주 바뀌면 걸음이 흔들림)
         self._last_move: NavStep | None = None
         self._last_off = -1.0           # 마지막으로 본 마커의 가로 치우침 (찾을 때 그쪽으로 돈다. 처음엔 왼쪽)
-        self._search_start: float | None = None
+        self._explore_start: float | None = None   # 찾기 시작 시각 (마커를 보면 None)
+        self._phase: str | None = None              # 찾기 단계: scan(둘러보기) / walk(조금 걷기) / avoid(장애물 피해 돌기)
+        self._phase_start = 0.0
+
+    def _set_phase(self, phase: str, now: float) -> None:
+        self._phase, self._phase_start = phase, now
+
+    def on_reject(self, err: str | None, now: float) -> None:
+        """ESP32 거절 알림. 찾으며 걷다가 앞 장애물이면 방향을 바꾼다."""
+        if err == "obstacle" and self._phase == "walk":
+            self._set_phase("avoid", now)
 
     def _pick(self, markers: list[MarkerObs]) -> MarkerObs | None:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
@@ -79,14 +94,29 @@ class MarkerApproach:
             since = now - (self._last_seen if self._last_seen is not None else self._start)
             if since <= cfg.lost_s:
                 return NavStep("hold", info={"missing_s": round(since, 2)})
-            if self._search_start is None:
-                self._search_start = now
-            searched = now - self._search_start
-            if searched > cfg.search_s:
-                return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(searched, 1)})
+            # 둘러보기(제자리 한 바퀴) → 없으면 조금 걷기 → 다시 둘러보기 … (explore_s까지).
+            # 걷는 중 카메라가 흔들려 잘 못 보므로 주로 서서 둘러볼 때 찾는다. 걷다가 장애물이면 돌아서 다른 쪽으로.
+            if self._explore_start is None:
+                self._explore_start = now
+                self._set_phase("scan", now)
+            total = now - self._explore_start
+            if total > cfg.explore_s:
+                return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
+            el = now - self._phase_start
+            if self._phase == "scan" and el > cfg.search_s:
+                if not cfg.explore_walk_s:
+                    return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
+                self._set_phase("walk", now)
+            elif self._phase == "walk" and el > cfg.explore_walk_s:
+                self._set_phase("scan", now)
+            elif self._phase == "avoid" and el > cfg.explore_avoid_s:
+                self._set_phase("walk", now)
+            info = {"search": self._phase, "search_s": round(total, 1)}
+            if self._phase == "walk":
+                return NavStep("move", int(cfg.stride_mm), 0, info)
             sign = 1 if cfg.invert_turn else -1
             angle = (sign if self._last_off > 0 else -sign) * min(cfg.search_turn_deg, cfg.max_angle_deg)
-            return NavStep("move", 0, int(angle), {"search_s": round(searched, 1)})
+            return NavStep("move", 0, int(angle), info)
         if m is None:
             if self._last_seen is None:          # 아직 한 번도 못 봄 → find_s 동안 찾는 중
                 if now - self._start <= cfg.find_s:
@@ -104,7 +134,7 @@ class MarkerApproach:
                 return NavStep("move", lm.stride, lm.angle, {"coast_s": missing})
             return NavStep("hold", info={"missing_s": missing})
         self._last_seen = now
-        self._search_start = None
+        self._explore_start, self._phase = None, None
         off = m.cx - 0.5
         self._last_off = off
         dist = (estimate_distance_cm(m, cfg.marker_cm, cfg.focal_px)
