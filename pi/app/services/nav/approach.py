@@ -77,7 +77,9 @@ class MarkerApproach:
         self._turn = 0                              # face·avoid 회전 각도 (부호 = 방향)
         self._scan_turn = 0                         # 둘러보기 회전 각도 (부호 = 방향)
         self._scan_log: list[tuple[float, float]] = []   # 둘러보는 동안 (시각, 앞 거리 cm)
-        self._avoid_flip = 1                        # 장애물 피할 때 좌우를 번갈아 (같은 패턴 반복 방지)
+        self._last_cm: float | None = None          # 마지막으로 받은 앞 거리 (화면 진단용)
+        self._face_info: dict = {}                  # 트인 쪽을 어떻게 골랐는지 (화면 진단용)
+        self._avoid_flip = 1                       # 장애물 피할 때 좌우를 번갈아 (같은 패턴 반복 방지)
         self._rng = random.Random(rng_seed)
 
     def _set_phase(self, phase: str, now: float) -> None:
@@ -93,6 +95,7 @@ class MarkerApproach:
 
     def on_ack(self, front_cm: float | None, now: float) -> None:
         """ESP32 nav_move 응답의 앞 초음파 거리. 둘러보는 동안 모아 가장 트인 쪽을 고른다."""
+        self._last_cm = front_cm
         if self._phase == "scan" and front_cm is not None:
             self._scan_log.append((now - self._phase_start, float(front_cm)))
 
@@ -119,8 +122,15 @@ class MarkerApproach:
         """한 바퀴 둘러본 뒤 가장 트인 쪽으로 돌아선다 (짧은 쪽으로). 거리를 모르면 무작위 방향."""
         cfg = self.cfg
         off = self._open_offset_s()
+        log = self._scan_log
         if off is None:
             off = self._rng.uniform(0.2, 0.8) * cfg.search_s
+            self._face_info = {"open": "무작위 (거리 못 받음 → ESP32 controllers 업로드 확인)"}
+        else:
+            cms = [cm for _, cm in log]
+            best = min(max(cm for t, cm in log if t == off), cfg.open_cap_cm)
+            self._face_info = {"open_at_s": round(off, 1), "open_cm": best, "n": len(cms),
+                               "min_cm": round(min(cms)), "max_cm": round(max(cms))}
         if off <= cfg.search_s / 2:
             self._turn, self._phase_s = self._scan_turn, off           # 둘러본 방향 그대로 더 돌기
         else:
@@ -159,7 +169,9 @@ class MarkerApproach:
                 self._set_phase("walk", now)
             elif self._phase == "walk" and el > cfg.explore_walk_s:
                 self._start_scan(now)
-            info = {"search": self._phase, "search_s": round(total, 1)}
+            info = {"search": self._phase, "search_s": round(total, 1), "front_cm": self._last_cm}
+            if self._phase == "face":
+                info.update(self._face_info)
             if self._phase == "walk":
                 return NavStep("move", int(cfg.stride_mm), 0, info)
             if self._phase in ("face", "avoid"):
