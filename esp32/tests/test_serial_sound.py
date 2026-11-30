@@ -38,6 +38,7 @@ def env(monkeypatch):
     sc.medication = types.SimpleNamespace(pending_due=None)
     sc.mp3 = FakeMp3()
     sc.buzzer = None
+    sc.nav = None                     # 로봇 이동 (services/nav.py) 없음
     return types.SimpleNamespace(sc=sc, out=out, logs=logs)
 
 
