@@ -184,6 +184,22 @@ class Microphone(Protocol):
         ...
 
 
+class SpeechProbModel(Protocol):
+    """16kHz 모노 window샘플 → 말소리 확률 0~1 (adapters/silero_vad.py, mock.py).
+
+    호출 순서대로 이어진 소리라고 보고 앞 소리 정보(Silero는 앞 64샘플 context + 내부 state)를 들고 있다.
+    소리가 끊기면(재연결·누락) 반드시 reset()한다.
+    """
+    window: int        # 한 번에 넣는 샘플 수 (Silero 16kHz: 512 = 32ms)
+    sample_rate: int   # 16000
+
+    def prob(self, frame: np.ndarray) -> float:
+        """frame: float32 -1~1, 길이 window."""
+        ...
+
+    def reset(self) -> None: ...
+
+
 class PowerMonitor(Protocol):
     """X1200 (I²C 0x36 잔량, GPIO6 전원 차단 감지). 읽기 실패·미설정이면 None."""
     def battery_pct(self) -> float | None: ...

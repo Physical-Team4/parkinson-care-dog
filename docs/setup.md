@@ -346,3 +346,18 @@ done
 가중치는 레포에 넣지 않는다. `PD_DOG_MODEL_DIR`(기본 `~/pd-dog-models`)에 받는다.
 받는 명령: `pi/scripts/download_models.sh` (TODO: A·B가 모델 확정 후 작성).
 Hailo용 `.hef`는 hailo8l 대상만 ([2-3-1](#2-3-1-ai-hat-13t--hailo-8l)).
+
+### Silero VAD 모델 (음성 Phase 4, B, 2026-11-30)
+- 실행: `onnxruntime==1.32.0` (CPU). 기존 Python 3.13.18·NumPy 2.5.5는 그대로, 새로 설치된 것은 onnxruntime·flatbuffers·protobuf뿐.
+  Pi는 환경 전체 update 없이 `pip install onnxruntime==1.32.0`만 (`--prune` 금지).
+- 모델: silero-vad **v6.2.3** `silero_vad.onnx` (MIT), 입력 `input`(1, 576)·`state`(2, 1, 128)·`sr`(int64) → `output`·`stateN`.
+  ```bash
+  mkdir -p ~/pd-dog-models && curl -sSfL -o ~/pd-dog-models/silero_vad.onnx     https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.3/src/silero_vad/data/silero_vad.onnx
+  sha256sum ~/pd-dog-models/silero_vad.onnx   # 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
+  ```
+- 실제 모델 테스트용 공개 음성 샘플 (같은 저장소 `tests/data/test.wav`, 16kHz 모노 60초). 없으면 `pi/tests/test_vad.py`의 실제 모델 테스트를 건너뛴다.
+  ```bash
+  mkdir -p ~/pd-dog-models/samples && curl -sSfL -o ~/pd-dog-models/samples/silero_test.wav     https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.3/tests/data/test.wav
+  sha256sum ~/pd-dog-models/samples/silero_test.wav   # 89f17d9c94c4b31eb320f424628bcbc920abaddbee6e2760fd868bfb1d9a2e47
+  ```
+- 확인: `python -m pi.scripts.vad_check --wav ~/pd-dog-models/samples/silero_test.wav` (파일), `python -m pi.scripts.vad_check --device AB13X` (마이크). 음성 저장 없음.
