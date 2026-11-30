@@ -148,3 +148,13 @@ def test_run_calls_on_step_with_frame_size():
         ttl_ms=600, max_s=1, clock=lambda: t[0], sleep=sleep, out=lambda _: None,
         on_step=lambda size, step, el: seen.append((size, step.action)))
     assert seen and seen[0] == ((640, 480), "done")
+
+
+def test_angle_steps_and_stride_hysteresis():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, angle_step_deg=5), 1)
+    s = a.step([mk(cx=0.66)], 0.0)                       # 60 × 0.16 = 9.6 → 10, 치우침 → 15
+    assert (s.stride, s.angle) == (15, -10)
+    assert a.step([mk(cx=0.6)], 0.2).stride == 15        # 0.10: 아직 절반(0.06) 밖 → 그대로 15
+    s = a.step([mk(cx=0.55)], 0.4)
+    assert (s.stride, s.angle) == (40, -5)               # 0.05: 절반 안 → 40, 3 → 5

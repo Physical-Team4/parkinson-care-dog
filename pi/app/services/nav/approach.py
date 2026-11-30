@@ -28,10 +28,12 @@ class ApproachConfig:
     lost_s: float = 1.5
     find_s: float = 10.0            # 시작 후 한 번도 못 봤을 때 기다리는 시간
     invert_turn: bool = False       # 카메라 방향 때문에 반대로 돌면 true
+    angle_step_deg: int = 1         # 각도를 이 단위로 반올림 (명령이 덜 바뀌게 → 걸음 안정)
 
     @classmethod
     def from_settings(cls, s, **override) -> ApproachConfig:
         kw = dict(stride_mm=s.nav_stride_mm, align_stride_mm=s.nav_align_stride_mm,
+                  angle_step_deg=s.nav_angle_step_deg,
                   turn_gain_deg=s.nav_turn_gain_deg, max_angle_deg=30.0, align_tol=s.nav_align_tol,
                   stop_side_px=s.nav_stop_side_px, stop_cm=s.nav_stop_cm, marker_cm=s.marker_size_cm,
                   focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s)
@@ -53,6 +55,7 @@ class MarkerApproach:
         self.target_id = target_id
         self._last_seen: float | None = None
         self._start: float | None = None
+        self._aligning = False      # 보폭 15(옆으로 치우침) ↔ 40 전환에 여유를 둠 (자주 바뀌면 걸음이 흔들림)
 
     def _pick(self, markers: list[MarkerObs]) -> MarkerObs | None:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
@@ -82,5 +85,12 @@ class MarkerApproach:
             return NavStep("done", info=info)
         sign = 1 if cfg.invert_turn else -1
         angle = max(-cfg.max_angle_deg, min(cfg.max_angle_deg, sign * cfg.turn_gain_deg * off))
-        stride = cfg.align_stride_mm if abs(off) > cfg.align_tol else cfg.stride_mm
-        return NavStep("move", int(stride), int(round(angle)), info)
+        q = max(1, cfg.angle_step_deg)
+        angle = q * round(angle / q)
+        # 치우침이 align_tol을 넘으면 천천히(15), 절반 안으로 돌아와야 다시 40 (경계에서 왔다 갔다 방지)
+        if abs(off) > cfg.align_tol:
+            self._aligning = True
+        elif abs(off) < cfg.align_tol / 2:
+            self._aligning = False
+        stride = cfg.align_stride_mm if self._aligning else cfg.stride_mm
+        return NavStep("move", int(stride), int(angle), info)

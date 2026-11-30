@@ -153,3 +153,25 @@ def test_poll_survives_garbage_bytes(monkeypatch):
     s._poll = types.SimpleNamespace(poll=lambda t: len(feed.data) > 0)
     s.poll()
     assert sent[-1] == {"t": "ack", "id": 9, "ok": True} and n.active
+
+
+def test_gait_drive_skips_repeated_same_command(monkeypatch):
+    """Pi가 0.2초마다 같은 nav_move를 보내도 MechDog move()는 값이 바뀔 때만 (걸음 흔들림 방지)."""
+    calls = []
+
+    class FakeDog:
+        def set_default_pose(self):
+            calls.append("pose")
+
+        def move(self, s, a):
+            calls.append((s, a))
+    monkeypatch.setitem(sys.modules, "HW_MechDog", types.SimpleNamespace(MechDog=FakeDog))
+    from services import gait as gait_mod
+    g = gait_mod.Gait()
+    calls.clear()
+    g.drive(40, -5)
+    g.drive(40, -5)
+    g.drive(40, -10)
+    g.stop()
+    g.drive(40, -10)
+    assert calls == [(40, -5), (40, -10), (0, 0), (40, -10)]
