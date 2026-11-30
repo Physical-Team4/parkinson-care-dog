@@ -26,6 +26,7 @@ class ApproachConfig:
     marker_cm: float | None = None
     focal_px: float | None = None
     lost_s: float = 1.5
+    find_s: float = 10.0            # 시작 후 한 번도 못 봤을 때 기다리는 시간
     invert_turn: bool = False       # 카메라 방향 때문에 반대로 돌면 true
 
     @classmethod
@@ -33,7 +34,7 @@ class ApproachConfig:
         kw = dict(stride_mm=s.nav_stride_mm, align_stride_mm=s.nav_align_stride_mm,
                   turn_gain_deg=s.nav_turn_gain_deg, max_angle_deg=30.0, align_tol=s.nav_align_tol,
                   stop_side_px=s.nav_stop_side_px, stop_cm=s.nav_stop_cm, marker_cm=s.marker_size_cm,
-                  focal_px=s.camera_focal_px, lost_s=s.nav_lost_s)
+                  focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -51,6 +52,7 @@ class MarkerApproach:
         self.cfg = cfg
         self.target_id = target_id
         self._last_seen: float | None = None
+        self._start: float | None = None
 
     def _pick(self, markers: list[MarkerObs]) -> MarkerObs | None:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
@@ -58,10 +60,16 @@ class MarkerApproach:
 
     def step(self, markers: list[MarkerObs], now: float) -> NavStep:
         cfg = self.cfg
+        if self._start is None:
+            self._start = now
         m = self._pick(markers)
         if m is None:
-            if self._last_seen is None or now - self._last_seen > cfg.lost_s:
-                return NavStep("lost", info={"seen": self._last_seen is not None})
+            if self._last_seen is None:          # 아직 한 번도 못 봄 → find_s 동안 찾는 중
+                if now - self._start <= cfg.find_s:
+                    return NavStep("hold", info={"searching_s": round(now - self._start, 1)})
+                return NavStep("lost", info={"seen": False})
+            if now - self._last_seen > cfg.lost_s:
+                return NavStep("lost", info={"seen": True})
             return NavStep("hold", info={"missing_s": round(now - self._last_seen, 2)})
         self._last_seen = now
         off = m.cx - 0.5

@@ -44,7 +44,7 @@ def test_done_when_big_enough_or_close():
 
 def test_other_ids_ignored_and_lost_after_timeout():
     a = MarkerApproach(CFG, 1)
-    assert a.step([mk(mid=7)], 0.0).action == "lost"                       # 한 번도 못 봄
+    assert a.step([mk(mid=7)], 0.0).action == "hold"                       # 아직 못 봄 → 찾는 중
     assert a.step([mk()], 1.0).action == "move"
     assert a.step([], 2.0).action == "hold"                                # 잠깐 놓침 → 멈춰서 기다림
     assert a.step([], 2.6).action == "lost"
@@ -84,3 +84,21 @@ def test_run_stops_on_exception():
 def test_nav_messages():
     assert sm.decode(sm.nav_move(40, -10, 600)) == {"t": "nav_move", "stride": 40, "angle": -10, "ttl_ms": 600}
     assert sm.decode(sm.nav_stop()) == {"t": "nav_stop"}
+
+
+def test_never_seen_waits_find_s_then_lost():
+    a = MarkerApproach(CFG, 1)
+    assert a.step([], 0.0).action == "hold" and a.step([], CFG.find_s).action == "hold"
+    assert a.step([], CFG.find_s + 0.1).action == "lost"
+
+
+def test_dry_run_keeps_going_after_lost():
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    reason = run(mock.MockCamera(), mock.MockMarkerDetector(), PrintLink(), MarkerApproach(CFG, 1), hz=5,
+                 ttl_ms=600, max_s=CFG.find_s + 3, clock=lambda: t[0], sleep=sleep, out=out.append,
+                 stop_at_end=False)
+    assert reason == "timeout" and any("lost" in str(x) for x in out)

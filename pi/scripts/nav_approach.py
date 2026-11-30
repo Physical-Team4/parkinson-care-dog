@@ -6,7 +6,8 @@
     python -m pi.scripts.nav_approach --target-id 1 --stop-px 250 --stride 30 --invert-turn
 
 - 0.2초마다 nav_move(ttl 0.6초)를 다시 보낸다. 스크립트가 멈추거나 죽으면 ESP32가 0.6초 안에 스스로 선다.
-- 도착(마커가 충분히 큼)·놓침(1.5초)·시간 초과·Ctrl+C → nav_stop.
+- 도착(마커가 충분히 큼)·놓침(1.5초, 처음에는 10초까지 찾음)·시간 초과·Ctrl+C → nav_stop.
+- --dry-run은 도착·놓침에도 끝내지 않고 --seconds 동안 계속 출력 (로봇을 돌려 가며 방향 확인).
 - ESP32가 Pi 하트비트를 보고 이동을 허락하므로 1초마다 hb도 보낸다.
 - 영상은 저장·전송하지 않는다 (프레임은 마커 인식 후 바로 버림).
 """
@@ -45,8 +46,8 @@ class PrintLink:
 
 def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: int, max_s: float,
         clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-        out: Callable[[str], None] = print) -> str:
-    """반환: 끝난 이유 (done / lost / timeout / error)."""
+        out: Callable[[str], None] = print, stop_at_end: bool = True) -> str:
+    """반환: 끝난 이유 (done / lost / timeout / error). stop_at_end=False(--dry-run)면 도착·놓침에도 계속 출력."""
     period = 1.0 / hz
     start = last_hb = last_print = clock()
     link.send(sm.heartbeat())
@@ -74,7 +75,7 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
             if t0 - last_print >= 0.5 or step.action in ("done", "lost"):
                 last_print = t0
                 out(f"{t0 - start:5.1f}s {step.action:5s} stride={step.stride:3d} angle={step.angle:+3d} {step.info}")
-            if step.action in ("done", "lost"):
+            if step.action in ("done", "lost") and stop_at_end:
                 reason = step.action
                 break
             sleep(max(0.0, period - (clock() - t0)))
@@ -129,7 +130,8 @@ def main() -> None:
           f"도착: {'%.0fcm' % cfg.stop_cm if cfg.stop_cm else '%.0fpx' % cfg.stop_side_px}, 보폭 {cfg.stride_mm}mm"
           f"{', 실제로 걷지 않음 (dry-run)' if args.dry_run else ''}. Ctrl+C로 멈춤")
     try:
-        run(camera, detector, link, approach, hz=s.nav_hz, ttl_ms=s.nav_ttl_ms, max_s=args.seconds)
+        run(camera, detector, link, approach, hz=s.nav_hz, ttl_ms=s.nav_ttl_ms, max_s=args.seconds,
+            stop_at_end=not args.dry_run)
     finally:
         link.close()
         camera.close()
