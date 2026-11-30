@@ -195,7 +195,7 @@ class Settings:
     # ── 로봇 이동: 마커 하나로 다가가기 (services/nav/approach.py, scripts/nav_approach.py). ⚠️ 전부 임시값 ──
     nav_hz: float = 5.0                 # nav_move 다시 보내는 주기
     nav_ttl_ms: int = 600               # 이 안에 다음 명령이 없으면 ESP32가 스스로 정지
-    nav_stride_mm: int = 25             # 마커가 가운데일 때 보폭. M0(2026-11-30): 25·40 모두 약 3cm/s → 덜 흔들리는 25
+    nav_stride_mm: int = 40             # 마커가 가운데일 때 보폭. M0(2026-11-30): 25 ≈ 3cm/s, 40 ≈ 6cm/s. 흔들리면 --stride 25
     nav_align_stride_mm: int = 0        # 마커가 옆에 있을 때 보폭. M0: move(0, ±30) ≈ 9°/s 거의 제자리 회전 → 0
     nav_align_turn_deg: float | None = 30.0   # 정렬 중 고정 회전 각도 (None이면 아래 gain 비례)
     nav_turn_gain_deg: float = 60.0     # 각도 = -gain × (마커 가로 위치 - 0.5). 오른쪽에 있으면 오른쪽(-)으로
