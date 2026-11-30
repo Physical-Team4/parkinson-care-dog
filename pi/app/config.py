@@ -205,7 +205,9 @@ class Settings:
     nav_stop_side_px: float = 200.0     # 마커 한 변이 이 px 이상이면 도착 (15cm 마커 약 60cm, B 측정 기준 추정)
     nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
     nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
-    nav_find_s: float = 10.0            # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
+    nav_search_turn_deg: float | None = 30.0   # 마커를 1.5초 못 보면 제자리에서 이 각도로 돌며 찾기 (마지막으로 본 쪽으로). None = 끔
+    nav_search_s: float = 45.0          # 찾기 최대 시간 (M0: 약 9°/s → 45초 ≈ 한 바퀴). 못 찾으면 멈춤
+    nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 
     # 주기 (docs/api.md)
     status_interval_s: float = 2.0

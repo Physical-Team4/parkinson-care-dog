@@ -30,6 +30,8 @@ class ApproachConfig:
     invert_turn: bool = False       # 카메라 방향 때문에 반대로 돌면 true
     angle_step_deg: int = 1         # 각도를 이 단위로 반올림 (명령이 덜 바뀌게 → 걸음 안정)
     align_turn_deg: float | None = None   # 정렬 중 고정 회전 각도 (None이면 비례 각도)
+    search_turn_deg: float | None = None   # 마커를 못 보면 제자리에서 이 각도로 돌며 찾기 (None이면 끔 → 멈춰 기다림)
+    search_s: float = 45.0          # 찾기 최대 시간 (M0: 약 9°/s → 45초 ≈ 한 바퀴). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
     @classmethod
@@ -38,7 +40,8 @@ class ApproachConfig:
                   angle_step_deg=s.nav_angle_step_deg, coast_s=s.nav_coast_s, align_turn_deg=s.nav_align_turn_deg,
                   turn_gain_deg=s.nav_turn_gain_deg, max_angle_deg=30.0, align_tol=s.nav_align_tol,
                   stop_side_px=s.nav_stop_side_px, stop_cm=s.nav_stop_cm, marker_cm=s.marker_size_cm,
-                  focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s)
+                  focal_px=s.camera_focal_px, lost_s=s.nav_lost_s, find_s=s.nav_find_s,
+                  search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -59,6 +62,8 @@ class MarkerApproach:
         self._start: float | None = None
         self._aligning = False      # 보폭 15(옆으로 치우침) ↔ 40 전환에 여유를 둠 (자주 바뀌면 걸음이 흔들림)
         self._last_move: NavStep | None = None
+        self._last_off = -1.0           # 마지막으로 본 마커의 가로 치우침 (찾을 때 그쪽으로 돈다. 처음엔 왼쪽)
+        self._search_start: float | None = None
 
     def _pick(self, markers: list[MarkerObs]) -> MarkerObs | None:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
@@ -69,6 +74,19 @@ class MarkerApproach:
         if self._start is None:
             self._start = now
         m = self._pick(markers)
+        if m is None and cfg.search_turn_deg:
+            # 찾기 켬: lost_s 동안 못 보면 (처음 시작도 같음) 제자리에서 돌며 찾는다 → 보이면 바로 다가가기로
+            since = now - (self._last_seen if self._last_seen is not None else self._start)
+            if since <= cfg.lost_s:
+                return NavStep("hold", info={"missing_s": round(since, 2)})
+            if self._search_start is None:
+                self._search_start = now
+            searched = now - self._search_start
+            if searched > cfg.search_s:
+                return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(searched, 1)})
+            sign = 1 if cfg.invert_turn else -1
+            angle = (sign if self._last_off > 0 else -sign) * min(cfg.search_turn_deg, cfg.max_angle_deg)
+            return NavStep("move", 0, int(angle), {"search_s": round(searched, 1)})
         if m is None:
             if self._last_seen is None:          # 아직 한 번도 못 봄 → find_s 동안 찾는 중
                 if now - self._start <= cfg.find_s:
@@ -86,7 +104,9 @@ class MarkerApproach:
                 return NavStep("move", lm.stride, lm.angle, {"coast_s": missing})
             return NavStep("hold", info={"missing_s": missing})
         self._last_seen = now
+        self._search_start = None
         off = m.cx - 0.5
+        self._last_off = off
         dist = (estimate_distance_cm(m, cfg.marker_cm, cfg.focal_px)
                 if cfg.stop_cm is not None else None)
         info = {"id": m.marker_id, "cx": round(m.cx, 3), "side_px": round(m.side_px, 1)}

@@ -205,3 +205,17 @@ def test_run_prints_esp32_reject_once():
     run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 10), AckLink(), MarkerApproach(CFG, 1), hz=5,
         ttl_ms=600, max_s=2, clock=lambda: t[0], sleep=sleep, out=out.append)
     assert sum("obstacle" in str(x) for x in out) == 1
+
+
+def test_search_turns_in_place_until_found_then_approaches():
+    import dataclasses
+    a = MarkerApproach(dataclasses.replace(CFG, search_turn_deg=30, search_s=45), 1)
+    assert a.step([], 0.0).action == "hold"                       # 처음 1.5초는 보기만
+    s = a.step([], 2.0)
+    assert (s.action, s.stride, s.angle) == ("move", 0, 30)      # 처음엔 왼쪽(+)으로 제자리 회전
+    assert "search_s" in s.info
+    assert a.step([mk(cx=0.5)], 3.0).action == "move" and a.step([mk(cx=0.5)], 3.0).stride == CFG.stride_mm
+    a.step([mk(cx=0.8)], 4.0)                                     # 오른쪽에서 마지막으로 봄
+    s = a.step([], 6.0)
+    assert (s.stride, s.angle) == (0, -30)                       # 놓친 쪽(오른쪽)으로 찾기
+    assert a.step([], 6.0 + 46).action == "lost"                 # 한 바퀴 넘게 못 찾음

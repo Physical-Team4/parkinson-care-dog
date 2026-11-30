@@ -7,6 +7,8 @@
 
 - 0.2초마다 nav_move(ttl 0.6초)를 다시 보낸다. 스크립트가 멈추거나 죽으면 ESP32가 0.6초 안에 스스로 선다.
 - 도착(마커가 충분히 큼)·놓침(1.5초, 처음에는 10초까지 찾음)·시간 초과·Ctrl+C → nav_stop.
+- 마커를 1.5초 못 보면 (처음 시작도) 제자리에서 ±30°로 돌며 찾는다 (마지막으로 본 쪽으로, 최대 45초 ≈ 한 바퀴).
+  보이면 바로 다가가기. --no-search면 예전처럼 멈춰 기다림.
 - 잠깐 못 봄(hold)에는 아무것도 안 보냄 → 직전 명령이 ttl 동안 이어지다 ESP32가 스스로 선다 (섰다 걸었다 방지).
 - --dry-run은 도착·놓침에도 끝내지 않고 --seconds 동안 계속 출력 (로봇을 돌려 가며 방향 확인).
 - --view: 브라우저로 마커 테두리·이동 명령을 본다 (카메라 영상은 보내지 않음, 검은 배경).
@@ -183,6 +185,7 @@ def main() -> None:
     ap.add_argument("--stop-cm", type=float, help="거리로 도착 판단 (MARKER_SIZE_CM·CAMERA_FOCAL_PX 있을 때)")
     ap.add_argument("--stride", type=int, help="보폭 mm (기본: config nav_stride_mm)")
     ap.add_argument("--invert-turn", action="store_true", help="반대 방향으로 돌면 켜기")
+    ap.add_argument("--no-search", action="store_true", help="마커를 못 보면 돌며 찾지 않고 멈춰 기다림")
     ap.add_argument("--seconds", type=float, default=60, help="최대 시간 (기본 60초)")
     ap.add_argument("--dry-run", action="store_true", help="MechDog에 보내지 않고 출력만")
     ap.add_argument("--port", help="기본: .env ESP32_SERIAL_PORT")
@@ -193,6 +196,8 @@ def main() -> None:
 
     cfg = ApproachConfig.from_settings(s, stride_mm=args.stride, stop_side_px=args.stop_px,
                                        invert_turn=args.invert_turn or None)
+    if args.no_search:
+        cfg = dataclasses.replace(cfg, search_turn_deg=None)
     if args.stop_cm is not None:
         cfg = dataclasses.replace(cfg, stop_cm=args.stop_cm)
     if not (cfg.marker_cm and cfg.focal_px):
