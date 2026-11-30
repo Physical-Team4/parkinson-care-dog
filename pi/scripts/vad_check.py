@@ -1,11 +1,12 @@
-"""개발용 VAD 확인 (담당 B, 음성 Phase 4). 음성은 저장하지 않는다 (발화 구간의 시각·길이·확률만 출력).
+"""개발용 VAD·음성 명령 확인 (담당 B, 음성 Phase 4·5). 음성은 저장하지 않는다 (발화 구간의 시각·길이·확률·인식 결과만 출력).
 
-pi.main·Supabase·ESP32를 쓰지 않는다. 마이크와 Silero 모델만 쓴다.
+pi.main·Supabase·ESP32를 쓰지 않는다. 마이크와 Silero 모델(--vosk면 Vosk도)만 쓴다. 로봇 동작과 연결하지 않는다.
 
     python -m pi.scripts.vad_check --device AB13X --gain 5       # 마이크 30초, 발화마다 한 줄
     python -m pi.scripts.vad_check --seconds 60 --show-prob      # 0.5초마다 최근 확률도 출력
     python -m pi.scripts.vad_check --wav ~/pd-dog-models/samples/silero_test.wav   # 파일로 모델 확인 (16kHz 모노 WAV)
     python -m pi.scripts.vad_check --threshold 0.4 --min-silence-ms 800            # 이번 실행만 기준 변경
+    python -m pi.scripts.vad_check --vosk                       # 발화마다 Vosk 명령 인식 결과도 출력 (Phase 5)
 
 옵션은 이번 실행에만 쓰고 .env는 바꾸지 않는다.
 """
@@ -39,7 +40,15 @@ def format_utt(u: Utterance) -> str:
             f"확률 최대 {u.max_prob:.2f} 평균 {u.mean_prob:.2f}  {'최대 길이에서 자름' if u.reason == 'max' else ''}")
 
 
-def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
+def format_cmd(r) -> str:
+    if r is None:
+        return ""
+    if r.event is not None:
+        return f"  → 명령 {r.event.command} ({r.event.word}, conf {r.event.conf:.2f})"
+    return f"  → 명령 아님 (인식: {r.text or '없음'!s})"
+
+
+def main(argv: list[str] | None = None, *, model=None, mic=None, recognizer=None) -> int:
     ap = argparse.ArgumentParser(description="VAD 확인 (개발용, 저장 안 함)")
     ap.add_argument("--wav", type=Path, help="마이크 대신 16kHz 모노 WAV 파일")
     ap.add_argument("--device", help="장치 이름 일부 또는 번호 (기본: .env MIC_DEVICE)")
@@ -55,6 +64,7 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
     ap.add_argument("--pre-roll-ms", type=int)
     ap.add_argument("--max-utterance", type=float)
     ap.add_argument("--no-state-reset", action="store_true", help="모델 state 초기화 끄기 (비교용)")
+    ap.add_argument("--vosk", action="store_true", help="발화마다 Vosk 명령 인식 (기본 모델: .env VOSK_MODEL_PATH)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -73,6 +83,18 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
             print(f"모델을 열 수 없음: {e}", file=sys.stderr)
             return 2
     seg = SpeechSegmenter(model, cfg)
+    cmd = None
+    if args.vosk or recognizer is not None:
+        from pi.app.services.voice.commands import GRAMMAR, CommandRecognizer
+        if recognizer is None:
+            from pi.app.adapters.vosk_recognizer import VoskRecognizer
+            try:
+                recognizer = VoskRecognizer(s.vosk_model_path, GRAMMAR)
+            except (FileNotFoundError, ImportError) as e:
+                print(f"Vosk 모델을 열 수 없음: {e}", file=sys.stderr)
+                return 2
+        cmd = CommandRecognizer(recognizer)
+    describe = lambda u: format_utt(u) + format_cmd(cmd.handle(u) if cmd else None)   # noqa: E731
     print(f"VAD · 시작 {cfg.threshold:g} / 끝 {cfg.neg_threshold:g} · 최소 발화 {cfg.min_speech_s:g}s · "
           f"무음 {cfg.min_silence_s:g}s · 앞 여유 {cfg.pre_roll_s:g}s · 최대 {cfg.max_utterance_s:g}s · "
           f"state 초기화 {'켬' if cfg.state_reset else '끔'} · 저장 안 함")
@@ -84,7 +106,7 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
         utts = seg.feed_samples(audio) + seg.flush()
         took = time.perf_counter() - t0
         for u in utts:
-            print("  " + format_utt(u))
+            print("  " + describe(u))
         print(f"\n── 요약: 파일 {audio.size / 16000:.1f}초 · 발화 {len(utts)}개 · 말소리 합계 "
               f"{sum(u.duration_s for u in utts):.1f}초 · 처리 {took:.2f}초 (실시간의 {took / max(audio.size / 16000, 1e-9):.3f}배)")
         return 0
@@ -109,7 +131,7 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
                 print(f"  {fed:7.2f}s  입력 끊김 → VAD 초기화", flush=True)
             for u in seg.feed(chunk):
                 utts.append(u)
-                print("  " + format_utt(u), flush=True)
+                print("  " + describe(u), flush=True)
             if args.show_prob and fed >= next_show:
                 p = seg.last_prob
                 print(f"  {fed:7.2f}s  확률 {'-' if p is None else f'{p:.2f}'} {'말하는 중' if seg.in_speech else ''}",

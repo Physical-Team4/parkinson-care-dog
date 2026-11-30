@@ -213,7 +213,7 @@ F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인�
 | Phase 2 | F4 측정·세션 서비스 → **보류 (D-016)**. 구현은 `feat/voice-f4`(PR #64, Draft)에 보존. B 장비 실기기 검증에서 지속 발성 측정 불가 | — |
 | Phase 3 | F4 측정 전 실제 정지 확인 → **보류 (D-016)**. 구현은 `feat/voice-stop-confirm`(로컬)에 보존. 다른 기능에는 필요 없음 (음성 명령은 보행 중에도 수신) | — |
 | Phase 4 | Silero VAD (onnxruntime, `adapters/silero_vad.py` + `services/voice/vad.py`, 개발용 `scripts/vad_check.py`). 오래 돌면 확률이 떨어지는 문제 → 발화 끝·조용한 동안 모델 state 초기화(`VAD_STATE_RESET`, silero-vad Discussion #791·Pipecat PR #6207 조건). Vosk·ECAPA 연결은 Phase 5·6 | `environment.yml`에 onnxruntime 추가 → 팀 공지 |
-| Phase 5 | Vosk 명령어 인식 + 명령 분류 (로그만). 보행 중 수신 포함, 보행 중 "출발" 재수신 처리 검토 | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류. 재수신 처리는 C와 |
+| Phase 5 | Vosk 명령어 인식 + 명령 분류 (로그만). VAD 발화 단위, 명령어 + `<UNK>`로 범위 제한 (`adapters/vosk_recognizer.py`, `services/voice/commands.py`, `vad_check --vosk`). 보행 중 수신 포함, 보행 중 "출발" 재수신 처리 검토 | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류. 재수신 처리는 C와 |
 | Phase 6 | F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | 실행 방식·저장 위치·등록 시작 위치 결정 후 |
 | Phase 5 다음 | F4 음성 안내 연결 (B): 시작 트리거·`pi.main` 연결, 안내 중 마이크 입력 무시(`mic_guard_active()`). Pi 안내 서비스·`sound` 처리·대시보드는 D가 구현함 (`services/voice/f4_guide.py`). 위 [F4 절](#f4-발성-훈련-음성-안내-d-016) | D·C: MP3 문구 파일·트랙 번호 |
 | Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합 | A·C·D 협의 후. 안전 명령은 맨 나중 |
