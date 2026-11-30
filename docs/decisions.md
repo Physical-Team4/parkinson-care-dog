@@ -185,6 +185,7 @@
 - 범위: 핀마이크 **근접 발화** 기준. 원거리 인식은 마이크 하드웨어 선정과 관련된 별도 확장 과제.
 - 비용: 메모리 약 +485MB, 발화당 약 75ms (Pi 5). 비전 모델과 동시 실행 부담은 통합 때 확인.
 - 설치·모델·SHA256·라이선스: [setup.md](setup.md#sensevoicesmall-음성-명령-모델-음성-phase-5-b-2026-11-30).
+- 실기기 실시간 검증 (5cm, gain 1): 전체 7/10, 검출된 명령 발화 STT 7/7, 비명령·손뼉 오인식 0 → [검증 기록](validation/2026-11-30-voice-command-sensevoice-validation.md).
 
 ## DB 적용 기록
 Supabase에 마이그레이션을 적용하면 여기에 남긴다.
