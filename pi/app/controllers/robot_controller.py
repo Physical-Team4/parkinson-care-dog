@@ -73,6 +73,10 @@ class RobotController:
         return (self._last_esp_status_at is not None
                 and now_s - self._last_esp_status_at <= self.esp32_timeout_s)
 
+    def esp32_mode(self, now_s: float | None = None) -> str | None:
+        """ESP32 status.mode (끊겼으면 None). 비전 F7이 로봇 이동 중인지 볼 때 쓴다 (A)."""
+        return self._last_esp_status.get("mode") if self.esp32_ok(now_s) else None
+
     # ── Pi → Supabase (2초마다, 대기열 없음) ──
     def build_status(self, now_s: float | None = None) -> RobotStatus:
         fresh = self.esp32_ok(now_s)

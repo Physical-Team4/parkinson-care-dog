@@ -16,7 +16,7 @@
 
 | 항목 | 현재 상태 | 담당 | 영향 |
 |---|---|---|---|
-| 포즈 Broadcast 메시지 수 | 24시간 0.4초 전송 시 월 약 650만 건 → 무료 한도 초과 가능. **대시보드는 자세 보기를 열었을 때만 구독하도록 바꿈 (2026-11-26).** Pi(A)가 "보는 사람 있을 때만" 보내려면 Presence 정책(`realtime.messages` presence insert/select) 마이그레이션 필요 → A·D 합의 | A·D | [db.md](db.md#포즈-realtime-broadcast-검토-결과), dashboard/progress.md |
+| 포즈 Broadcast 메시지 수 | 24시간 0.4초 전송 시 월 약 650만 건 → 무료 한도 초과 가능. **대시보드는 자세 보기를 열었을 때만 구독하도록 바꿈 (2026-11-26).** Pi는 `.env POSE_BROADCAST=false`로 끌 수 있음 (2026-11-30, 알람은 그대로). Pi(A)가 "보는 사람 있을 때만" 보내려면 Presence 정책(`realtime.messages` presence insert/select) 마이그레이션 필요 → A·D 합의 | A·D | [db.md](db.md#포즈-realtime-broadcast-검토-결과), dashboard/progress.md |
 | Supabase 요금제 | 무료 플랜은 1주 미사용 시 프로젝트 일시정지 가능, DB 500MB 등 → 시연 일정에 맞춰 확인 | D | 운영 |
 | 대시보드 로그인 방식 | Supabase Auth (이메일 초대 제안), 공개 가입 끄기 | D | RLS (`care_team`) |
 | 004 적용 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-26). pg_cron 동작 확인(연결 끊김 알람 생성). 새 프로젝트는 Realtime이 첫 접속 뒤 초기화돼야 004가 성공 | D | 완료 |
@@ -66,7 +66,7 @@
 | 가구 검출 확인 | `MZ_VERSION=v2.20.0 bash pi/scripts/download_models.sh yolov8s` → `python -m pi.scripts.furniture_check --inspect`(출력 형식 확인) → `--seconds 20`을 로봇 위치·각도별로. 사람이 person(0)으로 잡히는지로 종류 번호 확인. 결과로 본격 구현 여부 결정. pose와 같이 쓰려면 VDevice 공유 필요 | A | F6 "발견 시 이미 누움" |
 | 가구 검출 (bed·couch) | 눕는 과정을 못 본 경우 바닥/소파 구분용 COCO 검출 모델(hailo8l yolov8s). 낮은 카메라 시점에서 인식되는지 확인 필요 | A | F6 |
 | 여러 사람이 보일 때 | 구현됨 (사람별 추적·F6, 2명 이상이면 F7 멈춤). 가짜 사람은 `track_confirm_s`(임시 0.5초) 연속 확인으로 거름 (2026-11-29, `--log`로 효과 확인: 4분 번호 3개). 화면 끝 조각은 사람 수에서 빼고 가로채기 막음. 남은 것: **걸린 옷이 사람(서기·앉기)으로 잡힘** (점수 0.6~0.88, 진짜 사람 0.83~0.95와 겹침, "안 움직임"으로는 구분 불가) → yolov8m_pose는 같은 장면 빈 방에서 가짜 0 (2026-11-29, [D-013](decisions.md) 제안). 남은 것: m으로 누운 자세·발열·다른 방 확인 후 확정, 겹침·엇갈림 때 번호 뒤바뀜 실측, 대시보드에 여러 명 표시가 필요하면 api.md 변경(D와 협의). 환자 본인 구분(얼굴 등)은 하지 않음 | A·D | F6·F7 |
-| 비전 루프 main.py 연결 | `VisionMonitor`를 카메라·Hailo와 메인 루프에 연결, 0.4초 포즈 전송. `main.py`는 B 담당 → 먼저 알리고 진행 | A·B | F6·F7 동작 |
+| 비전 루프 main.py 연결 | 구현됨 (2026-11-30, `controllers/vision_controller.py`): 카메라·Hailo는 작업 스레드, 판정·알람(대기열)·포즈 Broadcast(0.4초)는 메인 루프. 카메라·모델을 못 열면 비전만 끄고 앱 계속. `main.py`는 몇 줄만 추가(B 확인 요청). 남은 것: Pi 실기기에서 `pi.main`으로 알람이 대시보드까지 가는지, 음성 루프(B)와 동시 실행 CPU | A·B | F6·F7 동작 |
 | 로봇 이동 모드 목록 | F7은 이동 중 모드에서 누적 중단. 지금 프로토콜 이동 모드는 `walking`뿐. `approaching` 등 추가되면 [serial-protocol.md](serial-protocol.md) `mode`와 `pi/app/config.py` 목록에 같이 반영 | A·C·D | F7 |
 | 대시보드 기술 스택 | 이관 완료(2026-11-26): 지금은 Python 서버 + 정적 HTML + SQLite. Supabase 직접 연결로 바꿀 때 프론트 방식(정적 HTML + supabase-js CDN / 빌드 도구) 결정 | D | Supabase 클라이언트 |
 | environment.yml 새 패키지의 aarch64 + Python 3.13 설치 | 지금 목록은 Pi에서 설치 확인됨 (2026-11-26). 앞으로 추가할 패키지(onnxruntime, ultralytics 등)는 추가할 때 Pi에서 `conda env update` 확인 | A·B | `environment.yml` |

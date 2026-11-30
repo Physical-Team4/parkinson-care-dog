@@ -35,6 +35,10 @@
    ├─ F6 FallDetector   → 알람 source="camera" + confidence
    └─ F7 NoMotionDetector → 알람 source="no_motion"
 ```
+- 앱 연결 (2026-11-30, `pi/app/controllers/vision_controller.py`, `pi/main.py`): 카메라 캡처·Hailo 추론(·잠자리 판단이 필요할 때 마커)은
+  **작업 스레드**, 판정·알람(`SyncService` 대기열)·포즈 Broadcast(0.4초, `send_now`)는 **메인 루프**. 메인 루프가 밀리면 오래된 인식 결과부터 버림.
+  `POSE_HEF`가 없거나 카메라·Hailo를 못 열면 비전만 끄고 경고 (앱은 계속), `VISION_ENABLED=false`로 끌 수 있음, `POSE_BROADCAST=false`면 자세 전송만 끔.
+  F7의 "로봇 이동 중"은 ESP32 `status.mode`(`robot_moving_modes`)로 판단.
 - F6·F7 모두 **같은 pose 키포인트**를 쓰고 **규칙으로 판정**한다.
 - F7은 별도 모델·학습 없이 계산만 한다. 학습 검토는 F6(누운 자세 인식)에만 해당한다.
 - 상태 값: `none`(사람 없음) / `standing` / `sitting` / `falling` / `lying`.
