@@ -215,7 +215,7 @@ F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인�
 | Phase 4 | Silero VAD | 실행 방식 결정·`environment.yml` 추가 시 팀 공지 |
 | Phase 5 | Vosk 명령어 인식 + 명령 분류 (로그만). 보행 중 수신 포함, 보행 중 "출발" 재수신 처리 검토 | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류. 재수신 처리는 C와 |
 | Phase 6 | F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | 실행 방식·저장 위치·등록 시작 위치 결정 후 |
-| Phase 5 다음 | F4 음성 안내 (Pi 쪽 안내 순서 + `sound` 전송). 위 [F4 절](#f4-발성-훈련-음성-안내-d-016) | D: `sound` 처리·대시보드, D·C: MP3 문구 파일 |
+| Phase 5 다음 | F4 음성 안내 연결 (B): 시작 트리거·`pi.main` 연결, 안내 중 마이크 입력 무시(`mic_guard_active()`). Pi 안내 서비스·`sound` 처리·대시보드는 D가 구현함 (`services/voice/f4_guide.py`). 위 [F4 절](#f4-발성-훈련-음성-안내-d-016) | D·C: MP3 문구 파일·트랙 번호 |
 | Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합 | A·C·D 협의 후. 안전 명령은 맨 나중 |
 
 ### 음성 명령과 F4 측정의 정지 조건 (2026-11-30 C·D 협의, D-015)
