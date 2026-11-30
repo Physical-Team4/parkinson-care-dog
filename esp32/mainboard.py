@@ -13,6 +13,19 @@
 #       person lost -> stop and blink eyes, lost too long -> end rhythmic cueing
 # Added: laser module (KY-008, GPIO 23 on the internal port)
 #   - flashes on every beat together with the clap sound (rhythmic cueing only)
+#
+# [v2 changes]
+#   - One entry point for every trigger: request_rhythm(start)
+#       touch sensor / app or dashboard (BLE "CMD|7|..") / Raspberry Pi voice (UART)
+#   - Raspberry Pi UART input (voice command "출발" -> Pi sends "CMD:START_WALK")
+#       Pi -> ESP32 : "CMD:START_WALK\n", "CMD:STOP\n", "PING\n"
+#       ESP32 -> Pi : "STATUS:<name>\n", "PONG\n"
+#   - Status report on every change
+#       UART  "STATUS:IDLE / WALKING / WAITING / END_LOST / REFUSED"
+#       BLE   "CMD|8|<code>|$"  (0 idle, 1 walking, 2 waiting, 3 end_lost, 4 refused)
+#   - I2C bus lock also around the ultrasonic sensor / eye LEDs (shared bus with the rear ToF)
+#   - Laser flashes only while walking with the person behind (off while waiting)
+#   - App posture commands are ignored during rhythmic cueing (they disturbed the gait)
 
 import Hiwonder
 import time
@@ -82,6 +95,23 @@ LASER_ENABLED = True         # False: never turn the laser on
 LASER_PIN = 23               # S pin of the laser module (found with the pin finder test)
 LASER_FLASH_MS = 150         # how long the laser stays on for each beat
 LASER_DELAY_MS = 0           # delay the flash if the clap sound is heard later than the laser
+LASER_ONLY_WHILE_WALKING = True   # True: no laser while waiting for the person (nobody to aim at)
+
+# ===== Raspberry Pi UART settings (voice command trigger) =====
+PI_UART_ENABLED = True       # False: do not open the UART to the Pi
+PI_UART_ID = 2               # ESP32 UART2 (UART0 is the USB port, keep it free)
+PI_UART_TX = 17              # ESP32 TX -> Pi RX (GPIO15, pin 10)   * CHECK: must be a free pin on the board
+PI_UART_RX = 16              # ESP32 RX <- Pi TX (GPIO14, pin 8)    * CHECK: must be a free pin on the board
+PI_UART_BAUD = 115200
+STATUS_TO_BLE = True         # also send status to the app / dashboard as "CMD|8|<code>|$"
+
+# status codes (same numbers on BLE, names on UART)
+ST_IDLE = 0
+ST_WALKING = 1
+ST_WAITING = 2               # rhythmic cueing on, waiting for the person behind
+ST_END_LOST = 3              # rhythmic cueing ended because the person was lost too long
+ST_REFUSED = 4               # start refused (robot busy with another mode)
+_STATUS_NAME = {0: "IDLE", 1: "WALKING", 2: "WAITING", 3: "END_LOST", 4: "REFUSED"}
 
 BEAT_MS = int(60000 / RHYTHM_BPM)      # 50 BPM -> 1200 ms
 STEP_MS = BEAT_MS                      # one step per beat
@@ -98,6 +128,15 @@ i2csonar = Hiwonder_IIC.I2CSonar(i2c1)
 touch = machine.Pin(TOUCH_PIN, machine.Pin.IN, machine.Pin.PULL_UP)
 laser = machine.Pin(LASER_PIN, machine.Pin.OUT, value=0)    # laser off at start
 _last_touch_ms = 0
+
+# UART to the Raspberry Pi
+pi_uart = None
+if PI_UART_ENABLED:
+  try:
+    pi_uart = machine.UART(PI_UART_ID, baudrate=PI_UART_BAUD, tx=PI_UART_TX, rx=PI_UART_RX)
+    print("Pi UART ready - TX", PI_UART_TX, "RX", PI_UART_RX)
+  except Exception as e:
+    print("Pi UART init failed", e)
 
 _buses = {1: i2c1}
 def get_bus(n):
@@ -262,14 +301,13 @@ def start_main():
           ble.send_data(_SEND_DATA)
           continue
         if (_COMMAND==7):
-          # rhythmic cueing: CMD|7|1|$ start, CMD|7|0|$ stop
+          # rhythmic cueing from the app / dashboard: CMD|7|1|$ start, CMD|7|0|$ stop
           _DATA = int(_REC_PARSE_VALUE[1])
           if (_DATA==1):
-            if (_rhythm_flag==0) and (_obstacle_avoidance_flag==0) and (_self_balancing_flag==0):
-              _RUN_STEP = 70
+            if not request_rhythm(True):
+              send_status(ST_REFUSED)
           else:
-            if (_rhythm_flag==1):
-              _RUN_STEP = 71
+            request_rhythm(False)
           continue
         if (_COMMAND==4):
           _DATA = int(_REC_PARSE_VALUE[1])
@@ -290,7 +328,7 @@ def start_main():
             else:
               _RUN_STEP = 40
           elif (_DATA==3):
-            i2csonar.setRGB(0,(int(_REC_PARSE_VALUE[2])),(int(_REC_PARSE_VALUE[3])),(int(_REC_PARSE_VALUE[4])))
+            eyes((int(_REC_PARSE_VALUE[2])),(int(_REC_PARSE_VALUE[3])),(int(_REC_PARSE_VALUE[4])))
           continue
         if ((_COMMAND==1) and (_obstacle_avoidance_flag==0)):
           _DATA = int(_REC_PARSE_VALUE[1])
@@ -305,7 +343,8 @@ def start_main():
               _RUN_STEP = 131
             else:
               _RUN_STEP = 130
-          if ((_obstacle_avoidance_flag==0) and (_self_balancing_flag==0)):
+          # posture changes are ignored during rhythmic cueing (they disturb the gait)
+          if ((_obstacle_avoidance_flag==0) and (_self_balancing_flag==0) and (_rhythm_flag==0)):
             if (_DATA==1):
               _DATA = int(_REC_PARSE_VALUE[2])
               if (_DATA==1):
@@ -394,14 +433,14 @@ def start_main1():
           if ((_RUN_STEP==40) or (_obstacle_avoidance_flag==0)):
             _obstacle_avoidance_flag = 0
             mechdog.move(0,0)
-            i2csonar.setRGB(0,0x33,0x33,0xff)
+            eyes(0x33,0x33,0xff)
             if forward_flag == 0:
                 forward_flag = 1
                 mechdog.transform([10 , 0 , 0] , [0 , 0 , 0] , 100)
             time.sleep(1)
             break
           if (_SONER_DISTANCE<10):
-            i2csonar.setRGB(0,0xff,0x00,0x00)
+            eyes(0xff,0x00,0x00)
             if forward_flag == 1:
               forward_flag = 0
               mechdog.transform([-10 , 0 , 0] , [0 , 0 , 0] , 100)
@@ -415,14 +454,14 @@ def start_main1():
                 forward_flag = 1
                 mechdog.transform([10 , 0 , 0] , [0 , 0 , 0] , 100)
             if (_SONER_DISTANCE<40):
-              i2csonar.setRGB(0,0xff,0xcc,0x00)
+              eyes(0xff,0xcc,0x00)
               mechdog.move(80,-50)
               for count in range(50):
                 if (_RUN_STEP==40):
                   break
                 time.sleep(0.1)
             else:
-              i2csonar.setRGB(0,0xcc,0x33,0xcc)
+              eyes(0xcc,0x33,0xcc)
               mechdog.move(120,0)
           time.sleep(0.02)
       if (step==131):
@@ -581,14 +620,95 @@ def stop_sound():
 
 
 def eyes(r, g, b):
+  # the eye LEDs are on the ultrasonic sensor, which shares I2C bus 1 with the rear ToF
+  bus_lock.acquire()
   try:
     i2csonar.setRGB(0, r, g, b)
   except Exception:
     pass
+  finally:
+    bus_lock.release()
 
 
 def laser_set(on):
   laser.value(1 if (on and LASER_ENABLED) else 0)
+
+
+# ===== Trigger entry point and status report =====
+
+def send_status(code):
+  # tell the Pi (UART) and the app / dashboard (BLE) what rhythmic cueing is doing now
+  name = _STATUS_NAME.get(code, str(code))
+  if pi_uart is not None:
+    try:
+      pi_uart.write("STATUS:{}\n".format(name))
+    except Exception:
+      pass
+  if STATUS_TO_BLE:
+    try:
+      if ble.is_connected():
+        ble.send_data("CMD|8|{}|$".format(code))
+    except Exception:
+      pass
+  print("STATUS", name)
+
+
+def request_rhythm(start):
+  # single entry point for every trigger (touch, app / dashboard, Pi voice)
+  # it only sets _RUN_STEP, so it is safe to call from the touch interrupt
+  # returns False when the request cannot be accepted
+  global _RUN_STEP
+  if start:
+    if (_rhythm_flag==0) and (_obstacle_avoidance_flag==0) and (_self_balancing_flag==0):
+      _RUN_STEP = 70
+      return True
+    return False
+  if (_rhythm_flag==1):
+    _RUN_STEP = 71
+    return True
+  return False
+
+
+_uart_buf = b""
+
+def handle_pi_line(line):
+  if line == "CMD:START_WALK":
+    if not request_rhythm(True):
+      send_status(ST_REFUSED)
+  elif line == "CMD:STOP":
+    request_rhythm(False)
+  elif line == "PING":
+    try:
+      pi_uart.write("PONG\n")
+    except Exception:
+      pass
+  elif line:
+    print("PI unknown:", line)
+
+
+def poll_pi_uart():
+  # read whole lines from the Pi without blocking
+  global _uart_buf
+  if pi_uart is None:
+    return
+  try:
+    n = pi_uart.any()
+    if not n:
+      return
+    data = pi_uart.read(n)
+    if data:
+      _uart_buf += data
+  except Exception:
+    return
+  if len(_uart_buf) > 256:
+    _uart_buf = _uart_buf[-256:]
+  while b"\n" in _uart_buf:
+    raw, _uart_buf = _uart_buf.split(b"\n", 1)
+    try:
+      line = raw.decode().strip()
+    except Exception:
+      continue
+    handle_pi_line(line)
 
 
 _rear_hist = []
@@ -698,11 +818,13 @@ def rhythmic_cueing():
 
   if following:
     eyes(0xff, 0x60, 0x00)                    # orange = waiting for the person
+    send_status(ST_WAITING)
   else:                                       # no rear sensor: just walk to the beat
     mechdog.move(RHYTHM_STRIDE, 0)
     walking = True
     stride_now = RHYTHM_STRIDE
     eyes(0x00, 0xff, 0x00)
+    send_status(ST_WALKING)
 
   next_beat = time.ticks_ms()
   beat_count = 0
@@ -727,6 +849,7 @@ def rhythmic_cueing():
             last_stride_ms = now
             eyes(0x00, 0xff, 0x00)            # green = following well
             print("PERSON FOUND", d, "mm - walk, stride", stride_now)
+            send_status(ST_WALKING)
         else:
           target = follow_stride(d)
           if abs(target - stride_now) >= 3 and time.ticks_diff(now, last_stride_ms) >= 300:
@@ -742,7 +865,12 @@ def rhythmic_cueing():
         if walking and lost_ms >= LOST_CONFIRM_MS:
           walking = False                     # person lost -> stop and wait
           mechdog.move(0, 0)
+          if LASER_ONLY_WHILE_WALKING:        # nobody behind -> laser off right away
+            laser_set(False)
+            laser_on_at = None
+            laser_off_at = None
           print("PERSON LOST - waiting")
+          send_status(ST_WAITING)
         if lost_ms >= LOST_END_MS:
           end_reason = "person lost too long"
           break
@@ -758,7 +886,8 @@ def rhythmic_cueing():
     if time.ticks_diff(now, next_beat) >= 0:
       if walking or BEAT_WHILE_WAITING:
         play_beat()
-        laser_on_at = time.ticks_add(now, LASER_DELAY_MS)    # flash with the clap
+        if walking or not LASER_ONLY_WHILE_WALKING:
+          laser_on_at = time.ticks_add(now, LASER_DELAY_MS)    # flash with the clap
       beat_count += 1
       next_beat = time.ticks_add(next_beat, BEAT_MS)
 
@@ -783,20 +912,24 @@ def rhythmic_cueing():
   eyes(0x00, 0x00, 0x00)
   _rhythm_flag = 0
   print("RHYTHM STOP after", beat_count, "beats -", end_reason)
+  if end_reason == "person lost too long":
+    send_status(ST_END_LOST)
+  else:
+    send_status(ST_IDLE)
 
 
 def on_touch(pin):
   # called the moment the sensor is touched (signal goes 1 -> 0)
-  global _RUN_STEP
+  # tap = toggle: start when idle, stop when running
   global _last_touch_ms
   now = time.ticks_ms()
   if time.ticks_diff(now, _last_touch_ms) < TOUCH_DEBOUNCE_MS:
     return
   _last_touch_ms = now
   if (_rhythm_flag==1):
-    _RUN_STEP = 71
-  elif (_obstacle_avoidance_flag==0) and (_self_balancing_flag==0):
-    _RUN_STEP = 70
+    request_rhythm(False)
+  else:
+    request_rhythm(True)
 
 
 touch.irq(trigger=machine.Pin.IRQ_FALLING, handler=on_touch)
@@ -808,8 +941,15 @@ def start_main2():
 
   time.sleep(2)
   while True:
-    _SONER_DISTANCE = i2csonar.getDistance()
+    bus_lock.acquire()                        # shared I2C bus with the rear ToF
+    try:
+      _SONER_DISTANCE = i2csonar.getDistance()
+    except Exception:
+      pass
+    finally:
+      bus_lock.release()
     update_rear()
+    poll_pi_uart()                            # voice commands from the Pi
     time.sleep(0.08)
 
 Hiwonder.startMain(start_main)
