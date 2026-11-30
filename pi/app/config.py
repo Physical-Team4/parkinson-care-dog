@@ -105,6 +105,7 @@ class Settings:
     vad_min_silence_ms: int = 500           # 무음이 이만큼 이어지면 발화 끝 (느린 발화면 늘림)
     vad_pre_roll_ms: int = 300              # 발화 앞에 붙이는 소리
     vad_max_utterance_s: float = 6.0        # 한 발화 최대
+    vad_state_reset: bool = True            # 발화 끝·조용한 동안 모델 state 초기화 (services/voice/vad.py 설명)
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
@@ -264,6 +265,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vad_min_silence_ms=_int(env.get("VAD_MIN_SILENCE_MS"), 500),
         vad_pre_roll_ms=_int(env.get("VAD_PRE_ROLL_MS"), 300),
         vad_max_utterance_s=_float(env.get("VAD_MAX_UTTERANCE_S"), 6.0),
+        vad_state_reset=_bool(env.get("VAD_STATE_RESET"), default=True),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
     )

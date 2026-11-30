@@ -11,6 +11,14 @@
 
 발화 음성은 메모리에서만 다음 단계(Vosk·화자 인식, Phase 5·6)로 넘기고 저장하지 않는다.
 시간은 받은 샘플 수 기준(초)이다.
+
+모델 state 초기화 (state_reset, .env VAD_STATE_RESET, 기본 켬):
+Silero는 앞 소리 정보를 state로 계속 들고 있어서, 잡음이 깔린 채 오래 돌면 뒤쪽 발화의 확률이 낮아진다
+(Pi 실측 2026-11-30, silero-vad Discussion #726). 그래서 모델 state·context만 비우고 발화·앞 여유 버퍼는 그대로 둔다.
+- 발화가 무음으로 끝나 내보낸 직후 1번 (silero-vad Discussion #791 개발자 답변: speech_end마다 reset_states 권장)
+- 말하지 않는 동안: 마지막 초기화 뒤 오디오 2초가 지났고 최근 5개 창(약 160ms) 확률이 모두 0.1 미만이면
+  (Pipecat PR #6207 `SileroVADAnalyzer._maybe_reset_model`과 같은 조건, BSD-2-Clause. 코드는 옮기지 않고 조건만 따름)
+말하는 중(무음 후보를 세는 중 포함)과 최대 길이에서 자른 직후에는 초기화하지 않는다.
 """
 from __future__ import annotations
 
@@ -25,6 +33,11 @@ from pi.app.adapters.base import AudioChunk, SpeechProbModel
 
 log = logging.getLogger(__name__)
 
+# 말하지 않는 동안의 주기 초기화 조건 (Pipecat PR #6207 값)
+RESET_INTERVAL_S = 2.0       # 마지막 초기화 뒤 이만큼 오디오가 지나야 함
+RESET_MAX_PROB = 0.1         # 이 확률 미만인 창이
+RESET_LOW_WINDOWS = 5        # 연속 이만큼 (512샘플 × 5 ≈ 160ms)
+
 
 @dataclass(frozen=True)
 class VadConfig:
@@ -36,6 +49,7 @@ class VadConfig:
     pre_roll_s: float = 0.3         # 발화 앞에 붙이는 소리 (VAD_PRE_ROLL_MS)
     max_utterance_s: float = 6.0    # 한 발화 최대 (VAD_MAX_UTTERANCE_S)
     end_pad_s: float = 0.1          # 발화 끝 뒤로 붙이는 소리 (min_silence_s보다 길면 그 값까지만)
+    state_reset: bool = True        # 발화 끝·조용한 동안 모델 state 초기화 (VAD_STATE_RESET, 모듈 설명)
 
     def __post_init__(self) -> None:
         if not 0.0 < self.threshold < 1.0:
@@ -51,7 +65,8 @@ class VadConfig:
     def from_settings(cls, s: Any, **overrides: Any) -> VadConfig:
         values = dict(threshold=s.vad_threshold, neg_threshold=s.vad_neg_threshold,
                       min_speech_s=s.vad_min_speech_ms / 1000, min_silence_s=s.vad_min_silence_ms / 1000,
-                      pre_roll_s=s.vad_pre_roll_ms / 1000, max_utterance_s=s.vad_max_utterance_s)
+                      pre_roll_s=s.vad_pre_roll_ms / 1000, max_utterance_s=s.vad_max_utterance_s,
+                      state_reset=s.vad_state_reset)
         values.update({k: v for k, v in overrides.items() if v is not None})
         return cls(**values)
 
@@ -85,8 +100,12 @@ class SpeechSegmenter:
         self._pre_max = int(round(self.cfg.pre_roll_s * sr))
         self.resets = 0                # 끊김 때문에 초기화한 횟수
         self.dropped_utterances = 0    # 끊김 때문에 버린 말하던 발화 수
+        self.state_resets = 0          # state_reset으로 모델만 초기화한 횟수
         self.last_prob: float | None = None
         self._pos = 0                  # 모델에 넣은 샘플 수 (시간 기준)
+        self._since_reset = 0          # 마지막 모델 초기화 뒤 창 수
+        self._low_run = 0              # 최근 연속으로 RESET_MAX_PROB 미만인 창 수
+        self._reset_windows = int(np.ceil(RESET_INTERVAL_S * sr / self.win))
         self._clear()
 
     def _clear(self) -> None:
@@ -107,7 +126,14 @@ class SpeechSegmenter:
         if self._start is not None:
             self.dropped_utterances += 1
         self.model.reset()
+        self._since_reset = self._low_run = 0
         self._clear()
+
+    def _reset_model(self) -> None:
+        """모델 state·context만 비운다. 발화·앞 여유·남은 샘플 버퍼는 그대로."""
+        self.model.reset()
+        self.state_resets += 1
+        self._since_reset = self._low_run = 0
 
     def feed(self, chunk: AudioChunk) -> list[Utterance]:
         if not chunk.continuous:
@@ -143,6 +169,17 @@ class SpeechSegmenter:
     def _step(self, frame: np.ndarray) -> Utterance | None:
         p = self.model.prob(frame)
         self.last_prob = p
+        self._since_reset += 1
+        self._low_run = self._low_run + 1 if p < RESET_MAX_PROB else 0
+        u, ended_by_silence = self._advance(frame, p)
+        if self.cfg.state_reset and self._start is None:     # 말하는 중에는 초기화하지 않음
+            if ended_by_silence or (self._since_reset >= self._reset_windows
+                                    and self._low_run >= RESET_LOW_WINDOWS):
+                self._reset_model()
+        return u
+
+    def _advance(self, frame: np.ndarray, p: float) -> tuple[Utterance | None, bool]:
+        """발화 상태를 한 창 진행. (내보낸 발화, 무음으로 발화가 끝났는지)"""
         frame_start = self._pos
         self._pos += self.win
         cfg = self.cfg
@@ -152,12 +189,12 @@ class SpeechSegmenter:
                 self._speech = [frame.copy()]
                 self._probs = [p]
                 self._temp_end = None
-                return None
+                return None, False
             self._pre.append(frame.copy())
             self._pre_len += frame.size
             while self._pre and self._pre_len - self._pre[0].size >= self._pre_max:
                 self._pre_len -= self._pre.popleft().size
-            return None
+            return None, False
 
         self._speech.append(frame.copy())
         self._probs.append(p)
@@ -166,10 +203,10 @@ class SpeechSegmenter:
         elif p < cfg.neg_threshold and self._temp_end is None:
             self._temp_end = frame_start
         if self._temp_end is not None and (self._pos - self._temp_end) / self.sr >= cfg.min_silence_s:
-            return self._emit(self._temp_end, SILENCE)
+            return self._emit(self._temp_end, SILENCE), True
         if (self._pos - self._start) / self.sr >= cfg.max_utterance_s:
-            return self._emit(self._pos, MAX)
-        return None
+            return self._emit(self._pos, MAX), False    # 말이 이어질 수 있어 초기화하지 않음
+        return None, False
 
     def _emit(self, end: int, reason: str) -> Utterance | None:
         start = self._start

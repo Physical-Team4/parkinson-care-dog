@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
     ap.add_argument("--min-silence-ms", type=int)
     ap.add_argument("--pre-roll-ms", type=int)
     ap.add_argument("--max-utterance", type=float)
+    ap.add_argument("--no-state-reset", action="store_true", help="모델 state 초기화 끄기 (비교용)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -61,7 +62,8 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
     ms = lambda v: None if v is None else v / 1000   # noqa: E731
     cfg = VadConfig.from_settings(s, threshold=args.threshold, neg_threshold=args.neg_threshold,
                                   min_speech_s=ms(args.min_speech_ms), min_silence_s=ms(args.min_silence_ms),
-                                  pre_roll_s=ms(args.pre_roll_ms), max_utterance_s=args.max_utterance)
+                                  pre_roll_s=ms(args.pre_roll_ms), max_utterance_s=args.max_utterance,
+                                  state_reset=False if args.no_state_reset else None)
     if model is None:
         from pi.app.adapters.silero_vad import SileroVadOnnx
         path = args.model or s.vad_model_path
@@ -72,7 +74,8 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
             return 2
     seg = SpeechSegmenter(model, cfg)
     print(f"VAD · 시작 {cfg.threshold:g} / 끝 {cfg.neg_threshold:g} · 최소 발화 {cfg.min_speech_s:g}s · "
-          f"무음 {cfg.min_silence_s:g}s · 앞 여유 {cfg.pre_roll_s:g}s · 최대 {cfg.max_utterance_s:g}s · 저장 안 함")
+          f"무음 {cfg.min_silence_s:g}s · 앞 여유 {cfg.pre_roll_s:g}s · 최대 {cfg.max_utterance_s:g}s · "
+          f"state 초기화 {'켬' if cfg.state_reset else '끔'} · 저장 안 함")
 
     utts: list[Utterance] = []
     if args.wav is not None:
@@ -117,7 +120,8 @@ def main(argv: list[str] | None = None, *, model=None, mic=None) -> int:
     finally:
         if own_mic:
             mic.close()
-    print(f"\n── 요약: {fed:.1f}초 · 발화 {len(utts)}개 · 끊김 초기화 {seg.resets}회 (버린 발화 {seg.dropped_utterances})")
+    print(f"\n── 요약: {fed:.1f}초 · 발화 {len(utts)}개 · 끊김 초기화 {seg.resets}회 (버린 발화 {seg.dropped_utterances})"
+          f" · 모델 state 초기화 {seg.state_resets}회")
     return 0
 
 

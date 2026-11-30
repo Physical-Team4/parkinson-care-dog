@@ -168,10 +168,14 @@ def test_bad_config_rejected():
 
 
 def test_settings_defaults_and_env(monkeypatch, tmp_path):
-    for k in ("VAD_THRESHOLD", "VAD_MIN_SPEECH_MS", "VAD_MODEL_PATH", "PD_DOG_MODEL_DIR"):
+    for k in ("VAD_THRESHOLD", "VAD_MIN_SPEECH_MS", "VAD_MODEL_PATH", "PD_DOG_MODEL_DIR", "VAD_STATE_RESET"):
         monkeypatch.delenv(k, raising=False)
     s = load_settings()
     c = VadConfig.from_settings(s)
+    assert c.state_reset is True
+    monkeypatch.setenv("VAD_STATE_RESET", "false")
+    assert VadConfig.from_settings(load_settings()).state_reset is False
+    monkeypatch.delenv("VAD_STATE_RESET")
     assert (c.threshold, c.neg_threshold, c.min_speech_s, c.min_silence_s, c.pre_roll_s, c.max_utterance_s) == \
         (0.5, 0.35, 0.25, 0.5, 0.3, 6.0)
     assert s.vad_model_path == s.model_dir / "silero_vad.onnx"
@@ -183,6 +187,54 @@ def test_settings_defaults_and_env(monkeypatch, tmp_path):
     c = VadConfig.from_settings(s, min_silence_s=0.8)
     assert (c.threshold, c.min_speech_s, c.min_silence_s) == (0.4, 0.15, 0.8)
     assert s.vad_model_path == tmp_path / "v" / "x.onnx"
+
+
+# ── 모델 state 초기화 (발화 끝 + 조용한 동안, Discussion #791 · Pipecat PR #6207 조건) ──
+def test_state_reset_after_utterance_end():
+    probs = [0.0] * 5 + [0.9] * 20 + [0.0] * frames(0.6)
+    seg, out = run_probs(probs)
+    assert len(out) == 1 and seg.state_resets == 1 and seg.model.resets == 1
+    seg, out = run_probs(probs, VadConfig(state_reset=False))
+    assert len(out) == 1 and seg.state_resets == 0 and seg.model.resets == 0
+
+
+def test_no_state_reset_while_speaking():
+    probs = [0.9] * frames(5.0)          # 2초가 지나도 말하는 중이면 안 함
+    seg, out = run_probs(probs)
+    assert out == [] and seg.in_speech and seg.state_resets == 0
+    probs = [0.9] * 20 + [0.05] * frames(0.4) + [0.9] * 20   # 말하는 중 짧은 무음 후보 (끝나기 전)
+    seg, _ = run_probs([0.0] * frames(2.5) + probs)
+    assert seg.state_resets == 1         # 앞 조용한 구간의 1번만
+
+
+def test_no_state_reset_at_max_cut():
+    seg, out = run_probs([0.9] * frames(6.5))
+    assert len(out) == 1 and out[0].reason == vad.MAX and seg.state_resets == 0
+
+
+def test_periodic_reset_only_in_clear_non_speech():
+    seg, _ = run_probs([0.0] * frames(4.5))
+    assert seg.state_resets == 2                       # 약 2초·4초
+    seg, _ = run_probs([0.2] * frames(4.5))            # 말소리는 아니지만 0.1 이상 → 확실한 비발화 아님
+    assert seg.state_resets == 0
+    seg, _ = run_probs([0.2] * frames(2.5) + [0.0] * 4)   # 2초 지나도 낮은 창 4개뿐
+    assert seg.state_resets == 0
+    seg, _ = run_probs([0.2] * frames(2.5) + [0.0] * 5)
+    assert seg.state_resets == 1
+
+
+def test_state_reset_keeps_pre_roll_buffer():
+    probs = [0.0] * frames(2.2) + [0.9] * 20 + [0.0] * frames(0.6)   # 시작 직전에 주기 초기화가 들어감
+    seg, out = run_probs(probs)
+    assert seg.state_resets >= 1
+    assert out[0].audio.size == int(0.3 * SR) + 20 * W + int(0.1 * SR)   # 앞 여유 0.3초 유지
+
+
+def test_discontinuity_reset_clears_counters():
+    seg, _ = run_probs([0.0] * frames(1.9))
+    seg.reset()
+    seg.feed_samples(np.zeros(W * 10, np.float32))
+    assert seg.state_resets == 0                        # 끊김 초기화 뒤 2초를 다시 셈
 
 
 # ── Phase 1 마이크 입력 재사용·끊김 초기화 ──
@@ -284,7 +336,7 @@ def test_real_model_streaming_equals_one_shot(speech):
     x = speech[:10 * SR]
     ref = probs_of(SileroVadOnnx(MODEL), x)
     m = SileroVadOnnx(MODEL)
-    seg = SpeechSegmenter(m)
+    seg = SpeechSegmenter(m, VadConfig(state_reset=False))   # 이어 받기 자체를 확인 (초기화 끔)
     got = []
     orig = m.prob
     m.prob = lambda f: got.append(orig(f)) or got[-1]
