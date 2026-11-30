@@ -12,6 +12,11 @@ class Eyes:
         except Exception:
             self._dev = None
 
+    @property
+    def dev(self):
+        """같은 장치의 초음파 거리(drivers/sonar.py)가 같이 쓴다. 없으면 None."""
+        return self._dev
+
     def color(self, r, g, b):
         if self._dev is None:
             return

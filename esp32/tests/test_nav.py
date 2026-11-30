@@ -175,3 +175,45 @@ def test_gait_drive_skips_repeated_same_command(monkeypatch):
     g.stop()
     g.drive(40, -10)
     assert calls == [(40, -5), (40, -10), (0, 0), (40, -10)]
+
+
+class FakeSonarDev:
+    def __init__(self, vals):
+        self.vals = list(vals)
+
+    def getDistance(self):
+        return self.vals.pop(0) if len(self.vals) > 1 else self.vals[0]
+
+
+def test_sonar_needs_consecutive_near_readings():
+    from drivers.sonar import Sonar
+    s = Sonar(FakeSonarDev([21, 80, 21, 22, 90]))
+    t = 0
+    seen = []
+    for _ in range(5):
+        seen.append(s.near(t, 25))
+        t += config.SONAR_READ_MS
+    assert seen == [False, False, False, True, False]     # 한 번 튄 21은 무시, 두 번 연속이면 장애물
+    assert Sonar(None).near(0, 25) is False and Sonar(FakeSonarDev([5])).near(0, None) is False
+
+
+def test_obstacle_blocks_forward_but_not_turn_in_place(monkeypatch):
+    from drivers.sonar import Sonar
+    n, gait, rhythm, hb, tilt = make(monkeypatch)
+    n.sonar = Sonar(FakeSonarDev([20]))
+    n.sonar.near(0, config.NAV_STOP_CM)                    # 첫 번째 가까움
+    assert n.move(40, 0, 600, now=config.SONAR_READ_MS) == (False, "obstacle")
+    assert not n.active and n.last_stop == "obstacle"
+    assert n.move(0, 30, 600, now=2 * config.SONAR_READ_MS) == (True, None)   # 제자리 회전은 허용
+
+
+def test_obstacle_stops_while_walking(monkeypatch):
+    from drivers.sonar import Sonar
+    n, gait, *_ = make(monkeypatch)
+    n.sonar = Sonar(FakeSonarDev([100, 100, 20, 20]))
+    assert n.move(40, 0, 1500, now=0) == (True, None)
+    t = 0
+    while n.active and t < 1000:
+        t += config.SONAR_READ_MS
+        n.tick(t)
+    assert not n.active and n.last_stop == "obstacle" and gait.calls[-1] == ("stop",)

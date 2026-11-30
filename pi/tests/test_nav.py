@@ -181,3 +181,27 @@ def test_align_turns_in_place_with_fixed_angle():
     assert a.step([mk(cx=0.3)], 0.2).angle == 30
     s = a.step([mk(cx=0.52)], 0.4)
     assert s.stride == CFG.stride_mm and abs(s.angle) <= 5  # 가운데로 오면 직진
+
+
+def test_run_prints_esp32_reject_once():
+    class AckLink(PrintLink):
+        def __init__(self):
+            super().__init__()
+            self.inbox = []
+
+        def send(self, line):
+            super().send(line)
+            m = sm.decode(line)
+            if m.get("t") == "nav_move":
+                self.inbox.append({"t": "ack", "id": m["id"], "ok": False, "err": "obstacle"})
+
+        def read_message(self, timeout_s):
+            return self.inbox.pop(0) if self.inbox else None
+    t = [0.0]
+
+    def sleep(dt):
+        t[0] += 0.2
+    out = []
+    run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 10), AckLink(), MarkerApproach(CFG, 1), hz=5,
+        ttl_ms=600, max_s=2, clock=lambda: t[0], sleep=sleep, out=out.append)
+    assert sum("obstacle" in str(x) for x in out) == 1

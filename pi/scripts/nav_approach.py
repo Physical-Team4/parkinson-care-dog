@@ -29,6 +29,15 @@ from pi.app.views import serial_messages as sm
 log = logging.getLogger("nav_approach")
 
 
+REJECT_HINT = {
+    "obstacle": "(앞 초음파 25cm 안에 물체 → 치우면 다시 걸음)",
+    "no_pi": "(하트비트 못 받음)",
+    "busy": "(리듬 보행 중)",
+    "tipped": "(넘어짐)",
+    "unknown": "(ESP32 코드가 예전 것 → esp32/ 다시 업로드)",
+}
+
+
 class PrintLink:
     """--dry-run: 보내는 대신 출력."""
 
@@ -58,6 +67,8 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
     reason = "timeout"
     step: NavStep | None = None
     last_action = None
+    msg_id = 0
+    last_err = None
     try:
         while clock() - start < max_s:
             t0 = clock()
@@ -70,15 +81,19 @@ def run(camera, detector, link, approach: MarkerApproach, *, hz: float, ttl_ms: 
             del frame                          # 원본 프레임 즉시 폐기
             step = approach.step(markers, t0)
             if step.action == "move":
-                link.send(sm.nav_move(step.stride, step.angle, ttl_ms))
+                msg_id += 1                     # id를 붙여야 ESP32가 ack(거절 이유: obstacle·no_pi 등)를 보낸다
+                link.send(sm.nav_move(step.stride, step.angle, ttl_ms, msg_id=msg_id))
             elif step.action in ("done", "lost"):
                 link.send(sm.nav_stop())
             # hold(잠깐 못 봄)은 아무것도 보내지 않는다: 걷는 중 흔들림으로 한 프레임씩 자주 놓치는데
             # 그때마다 nav_stop을 보내면 섰다 걸었다를 반복했다 (2026-11-30 실기기). 직전 명령이 ttl_ms 동안
             # 이어지고, 계속 못 보면 ESP32가 ttl로 스스로 선다. 놓침(lost)·끝에는 nav_stop.
             while (msg := link.read_message(timeout_s=0.0)) is not None:
-                if msg.get("t") == sm.ACK and not msg.get("ok", True):
-                    out(f"  ESP32 거절: {msg.get('err')}")
+                if msg.get("t") == sm.ACK:
+                    err = None if msg.get("ok", True) else msg.get("err")
+                    if err != last_err:         # 바뀔 때만 (0.2초마다 같은 줄 방지)
+                        out(f"  ESP32 거절: {err} {REJECT_HINT.get(err, '')}" if err else "  ESP32 다시 받음")
+                        last_err = err
                 elif msg.get("t") == sm.STATUS and msg.get("mode"):
                     pass
             if on_step is not None:
