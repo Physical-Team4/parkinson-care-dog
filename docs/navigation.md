@@ -188,6 +188,10 @@ mpremote connect <PORT> resume run esp32/m0/turn_test.py     # 보드에 저장 
 | 낮은 장애물 30cm | | | 감지 여부 |
 | 장애물 없음 | | | 최대값 |
 
+2026-11-30 A 1차 (판자 옮길 시간 8초가 짧아 값이 한 단계씩 밀림): 20cm → **21.0** (흔들림 없음), 50cm 위치 값이 100cm 칸에 **48.6**
+→ **단위는 cm**로 보임. 150cm 이상은 51~145로 들쭉날쭉, 최소값이 늘 약 51 (주변 물체·바닥 반사 추정) → 멀리는 믿기 어렵고
+**가까운 장애물 정지(30cm 안팎)용으로만** 쓸 후보. 대기 15초·20/30/50/100/150/200cm로 재측정 예정. IMU 기울기는 D 실측값 사용 (`esp32/config.py`).
+
 **③ 마커 인식 거리 (Pi)** — `pi/scripts/marker_test.py`
 ```bash
 python -m pi.scripts.marker_test --generate 1 2 3 4 10 --out ~/pd-dog-data/markers   # 인쇄용 마커 PNG
