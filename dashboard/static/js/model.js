@@ -122,6 +122,7 @@ export const has = v => v !== null && v !== undefined;
  *   dogCharging: MechDog 충전. ESP32에 충전 신호선이 없어 전압이 LiPo 최대(8.9V)를 넘을 때 mode "charging"으로만 알려 온다
  *                → "외부 전원 감지"로 표시 (충전 완료·충전 중 구분 불가, docs/todo.md "MechDog 충전 감지")
  *   piCharging: 라즈베리파이 X1200 충전기 연결 여부 (pi_charging, GPIO6)
+ *   ESP32 응답 중인데 잔량 null이고 충전도 아니면 = 전압을 못 잼 (ADC 포화 12660mV 등, 2026-12-01) → 잔량·충전 둘 다 "측정 불가"
  */
 export function connectionRows(view){
   const s = view.status, on = view.online;
@@ -141,10 +142,11 @@ export function connectionRows(view){
       : !s.esp32_ok ? ["none", "알 수 없음 (MechDog 응답 없음)"]
       : has(s.dog_battery_pct) ? ["value", Math.round(s.dog_battery_pct), delayed]
       : s.mode === "charging" ? ["none", "외부 전원 연결 중이라 잔량 측정 불가"]
-      : ["none", "데이터 없음 (ESP32가 잔량을 못 읽음)"],
+      : ["none", "측정 불가 (배터리 전압을 읽지 못함)"],
     piBattery: stale ? ["none", lost] : has(s.pi_battery_pct) ? ["value", Math.round(s.pi_battery_pct), delayed] : ["none", "측정 안 됨 (X1200 미연결)"],
     dogCharging: !espFresh ? ["none", stale ? lost : "알 수 없음 (MechDog 응답 없음)"]
       : s.mode === "charging" ? ["on", "🔌 충전 중 (외부 전원 감지)"]
+      : s.mode === "idle" && !has(s.dog_battery_pct) ? ["none", "확인 불가 (배터리 전압 측정 불가)"]
       : s.mode === "idle" ? ["off", "충전기 감지 안 됨"]
       : ["none", "확인 불가 (" + (MODE_LABEL[s.mode] || s.mode || "다른 동작") + " — 이때는 충전 여부를 안 보냄)"],
     piCharging: stale ? ["none", lost]

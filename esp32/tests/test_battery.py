@@ -60,7 +60,7 @@ def test_reads_every_interval_and_warns_once(monkeypatch):
     b = bat.Battery(logs.append)
     assert b.pct(0) is None                               # 1번째 읽기: 보조배터리
     assert b.pct(READ // 2) is None                       # 간격 안에서는 다시 안 읽음
-    assert len(logs) == 1 and "external power" in logs[0]
+    assert len(logs) == 1 and "unmeasurable" in logs[0]   # 12660 = 측정 불가 (ADC 포화)
     assert b.pct(READ) is None                            # 2번째 읽기: 같은 이유 → 경고 다시 안 함
     assert len(logs) == 1
     t = READ
@@ -106,7 +106,7 @@ def test_read_failure_gives_none_not_old_value(monkeypatch):
 
 def test_external_power_flag_is_stable(monkeypatch):
     """충전기·외부 전원 판정도 중앙값: 한 번 튄 값으로 '충전 중'이 깜빡이지 않음 (2026-11-28 '충전기 없이 charging')."""
-    fw(monkeypatch, [8300, 8300, 9100, 8300, 8300] + [12660] * 30 + [8300] * 30)
+    fw(monkeypatch, [8300, 8300, 9100, 8300, 8300] + [9500] * 30 + [8300] * 30)
     b = bat.Battery()
     flags = [b.external_power(i * READ) for i in range(5)]
     assert flags == [False] * 5                           # 9100 한 번 → 무시
@@ -115,6 +115,26 @@ def test_external_power_flag_is_stable(monkeypatch):
     assert all(on[on.index(True):])
     off = [b.external_power((35 + i) * READ) for i in range(30)]
     assert off[-1] is False and all(not f for f in off[off.index(False):])   # 분리 → 해제
+
+
+def test_saturated_reading_is_unmeasurable_not_charging(monkeypatch):
+    """2026-12-01 실기기: ADC가 최댓값(4095)에 걸려 Battery_power()가 계속 12660 → '충전 중'이 아니라 측정 불가."""
+    fw(monkeypatch, [12660] * 20)
+    logs = []
+    b = bat.Battery(logs.append)
+    for i in range(20):
+        assert b.pct(i * READ) is None
+        assert b.saturated(i * READ) is True
+        assert b.external_power(i * READ) is False
+    assert len(logs) == 1 and "unmeasurable" in logs[0]
+
+
+def test_saturation_check_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(config, "DOG_BATTERY_SATURATED_MV", None)
+    fw(monkeypatch, [12660] * 3)
+    b = bat.Battery()
+    assert b.saturated(0) is False
+    assert b.external_power(0) is True                    # 예전 판정 (외부 전원)
 
 
 def test_no_firmware_module(monkeypatch):

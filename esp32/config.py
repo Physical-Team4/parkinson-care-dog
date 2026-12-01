@@ -47,8 +47,12 @@ NOTICE_BEEP_VOLUME = 150
 # Hiwonder.Battery_power() = mV. 2S LiPo 기준 6.4V = 0%, 8.4V = 100% (serial-protocol.md에 정한 값)
 DOG_BATTERY_EMPTY_MV = 6400
 DOG_BATTERY_FULL_MV = 8400
-# 이보다 높으면 LiPo가 아닌 외부 전원(예: 보조배터리 12V 출력에서 12660 고정, 2026-11-27) → None
+# 이보다 높으면 LiPo가 아닌 외부 전원(충전기 등) → None, mode "charging"
 DOG_BATTERY_MAX_VALID_MV = 8900
+# 이 값 이상 = 측정 회로 포화 → "측정 불가" (충전 중으로 보지 않음, %도 None). None이면 이 판정을 끔.
+#   실측 2026-12-01 (D, COM10 보드): Battery_power()가 계속 12660, 같은 때 ADC(Pin 34) read()=4095(최댓값),
+#   read_uv()=3,165,000 → 3.165V × 4(분압비) = 12660. 실제 전압이 아니라 "재지 못함" 값 (2026-11-27 보조배터리 때도 12660 고정).
+DOG_BATTERY_SATURATED_MV = 12660
 DOG_BATTERY_READ_MS = 1000          # 전압 읽는 간격 (2026-11-30: 5000 → 1000, 중앙값 필터에 쓸 값을 모으려고)
 DOG_BATTERY_WINDOW_MS = 15000       # 최근 이 시간 안의 값들의 중앙값으로 판단 (서보 움직임 순간 전압 강하·잡음 무시)
 DOG_BATTERY_HYSTERESIS_PCT = 2      # %가 이만큼 이상 바뀔 때만 새 값 (1%p 깜빡임 방지). 임시값, 실기기 확인 후 조정
