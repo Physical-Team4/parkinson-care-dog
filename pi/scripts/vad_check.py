@@ -7,6 +7,7 @@ pi.main·Supabase·ESP32를 쓰지 않는다. 마이크와 Silero 모델(--asr�
     python -m pi.scripts.vad_check --wav ~/pd-dog-models/samples/silero_test.wav   # 파일로 모델 확인 (16kHz 모노 WAV)
     python -m pi.scripts.vad_check --threshold 0.4 --min-silence-ms 800            # 이번 실행만 기준 변경
     python -m pi.scripts.vad_check --asr                        # 발화마다 음성 명령 인식 결과도 출력 (Phase 5, SenseVoice)
+    STT_BACKEND=remote STT_SERVER_URL=ws://<PC>:6006 python -m pi.scripts.vad_check --asr   # PC STT 서버로 인식
 
 옵션은 이번 실행에만 쓰고 .env는 바꾸지 않는다.
 """
@@ -64,7 +65,8 @@ def main(argv: list[str] | None = None, *, model=None, mic=None, recognizer=None
     ap.add_argument("--pre-roll-ms", type=int)
     ap.add_argument("--max-utterance", type=float)
     ap.add_argument("--no-state-reset", action="store_true", help="모델 state 초기화 끄기 (비교용)")
-    ap.add_argument("--asr", action="store_true", help="발화마다 음성 명령 인식 (SenseVoice, 기본 모델: .env SENSE_VOICE_MODEL_DIR)")
+    ap.add_argument("--asr", action="store_true",
+                    help="발화마다 음성 명령 인식 (SenseVoice, .env STT_BACKEND local=Pi 모델 / remote=PC 서버)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -87,12 +89,13 @@ def main(argv: list[str] | None = None, *, model=None, mic=None, recognizer=None
     if args.asr or recognizer is not None:
         from pi.app.services.voice.commands import CommandRecognizer
         if recognizer is None:
-            from pi.app.adapters.sense_voice import SenseVoiceRecognizer
+            from pi.app.adapters.remote_stt import create_recognizer
             try:
-                recognizer = SenseVoiceRecognizer(s.sense_voice_model_dir)
-            except (FileNotFoundError, ImportError) as e:
-                print(f"음성 인식 모델을 열 수 없음: {e}", file=sys.stderr)
+                recognizer = create_recognizer(s)   # .env STT_BACKEND: local(기본) / remote
+            except (FileNotFoundError, ImportError, ValueError) as e:
+                print(f"음성 인식기를 만들 수 없음: {e}", file=sys.stderr)
                 return 2
+            print(f"음성 인식: {s.stt_backend}" + (f" ({s.stt_server_url})" if s.stt_backend == "remote" else ""))
         cmd = CommandRecognizer(recognizer)
     describe = lambda u: format_utt(u) + format_cmd(cmd.handle(u) if cmd else None)   # noqa: E731
     print(f"VAD · 시작 {cfg.threshold:g} / 끝 {cfg.neg_threshold:g} · 최소 발화 {cfg.min_speech_s:g}s · "
@@ -144,6 +147,10 @@ def main(argv: list[str] | None = None, *, model=None, mic=None, recognizer=None
             mic.close()
     print(f"\n── 요약: {fed:.1f}초 · 발화 {len(utts)}개 · 끊김 초기화 {seg.resets}회 (버린 발화 {seg.dropped_utterances})"
           f" · 모델 state 초기화 {seg.state_resets}회")
+    st = getattr(recognizer, "stats", None)
+    if st is not None:
+        print(f"원격 STT: 요청 {st.requests} · 실패 {st.failures} · 연결 {st.connects}회"
+              + (f" · 마지막 오류 {st.last_error}" if st.last_error else ""))
     return 0
 
 

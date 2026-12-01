@@ -392,3 +392,6 @@ Hailo용 `.hef`는 hailo8l 대상만 ([2-3-1](#2-3-1-ai-hat-13t--hailo-8l)).
 - **주의**: 이름이 비슷한 `...-int8-2025-09-09`는 광둥어로 미세조정한 다른 모델이다 (한국어를 지정해도 광둥어로 판정). 받지 말 것.
 - 자원 (Pi 5, 측정 2026-11-30): 모델 로드 1.8초, 메모리(RSS) 약 +485MB, 발화당 인식 평균 75ms (최대 130ms).
 - 확인: `python -m pi.scripts.vad_check --device AB13X --gain 1 --threshold 0.4 --neg-threshold 0.3 --min-speech-ms 150 --asr` (음성 저장 없음).
+- **원격 인식 (선택)**: `STT_BACKEND=remote`면 Pi는 모델을 올리지 않고, VAD가 자른 발화를 Windows PC의 STT 서버로 보낸다.
+  서버 설치·실행·방화벽: [pc/stt_server/README.md](../pc/stt_server/README.md). Pi는 `pip install websockets==17.4`만 추가 (환경 전체 update 금지).
+  `.env`: `STT_BACKEND=remote`, `STT_SERVER_URL=ws://<PC주소>:6006`, `STT_TIMEOUT_S`(기본 2.0). 서버 연결 실패 시 명령 미실행 (Pi 모델로 바꾸지 않음).
