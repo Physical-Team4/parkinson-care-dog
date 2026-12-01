@@ -308,3 +308,18 @@ def test_run_passes_obstacle_to_approach():
     run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 5), AckLink(), a, hz=5, ttl_ms=600, max_s=1,
         clock=lambda: t[0], sleep=sleep, out=lambda _: None)
     assert "obstacle" in a.got
+
+
+def test_after_detour_search_turns_back_toward_marker():
+    """비켜 가려고 왼쪽(+)으로 돌았으면, 마커를 다시 찾을 때 오른쪽(-)으로 둘러본다 (한 바퀴 돌지 않게)."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4, search_turn_deg=30, search_s=40,
+                              explore_walk_s=15)
+    for _ in range(2):                                         # 좌우 번갈아도 늘 반대쪽으로
+        a = MarkerApproach(cfg, 1)
+        a.step([mk(cx=0.5, side=120)], 0.0)
+        a.on_reject("obstacle", 0.1)
+        avoid = a.step([], 3.0).angle
+        a.step([], 13.5)                                        # detour
+        s = a.step([], 19.5)                                    # 마커 안 보임 → 둘러보기
+        assert s.info.get("search") == "scan" and s.angle == -avoid

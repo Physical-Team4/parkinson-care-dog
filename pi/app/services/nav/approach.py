@@ -133,6 +133,11 @@ class MarkerApproach:
         steps = [("back", -int(cfg.stride_mm), 0, cfg.back_s), ("avoid", 0, turn, cfg.explore_avoid_s)]
         if not searching:
             steps.append(("detour", int(cfg.stride_mm), 0, cfg.detour_s))
+            # 비켜 가려고 돈 만큼 마커는 반대쪽에 있다 → 다시 찾을 때 돌았던 반대쪽으로 둘러본다
+            # (실기기 2026-12-01: 마지막으로 본 쪽 = 거의 정면이라 방향이 무작위 → 반대로 돌면 거의 한 바퀴)
+            sign = 1 if cfg.invert_turn else -1
+            back_turn = -turn                       # 둘러보기 회전이 이 부호가 되도록 _last_off를 맞춘다
+            self._last_off = 1.0 if (back_turn > 0) == (sign > 0) else -1.0
         self._start_maneuver(steps, now, "walk" if searching else None)
 
     def on_ack(self, front_cm: float | None, now: float) -> None:
