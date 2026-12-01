@@ -1,6 +1,6 @@
 """마이크 신호 처리 보조 (numpy만, 하드웨어 없음). microphone.py와 mock.py가 같이 쓴다.
 
-- 샘플링 변환: 장치 샘플레이트(AB13X 48kHz, 다른 마이크 44.1kHz 등) → 16kHz (Vosk·Silero VAD 입력).
+- 샘플링 변환: 장치 샘플레이트(AB13X 48kHz, 다른 마이크 44.1kHz 등) → 16kHz (Silero VAD·음성 인식 입력).
   저역 통과 FIR(윈도우 sinc)로 거른 뒤 뽑는다. 블록 경계에서 필터 상태를 이어 받아 끊김이 없다.
   scipy는 팀 환경(environment.yml)에 없어서 쓰지 않는다.
 - 증폭: 인식 경로(speech_16k)에만. 원본(raw)·audio_16k는 그대로 둔다 (F4 측정용, D-014 제안).

@@ -17,6 +17,7 @@ from pi.app.adapters.base import (
     MicrophoneError,
     MicStats,
     PersonPose,
+    Recognition,
     RemoteError,
 )
 from pi.app.views import serial_messages as sm
@@ -245,6 +246,20 @@ class MockMicrophone:
         raw_n = int(np.ceil(seconds * self.raw_rate)) + self.raw_rate // 10   # 변환 끝부분 여유
         out = StreamResampler(self.raw_rate, self.sample_rate).process(self._generate(0, raw_n))
         return out[:n]
+
+
+class MockRecognizer:
+    """가짜 음성 인식: texts를 순서대로 돌려준다 (없으면 ""). 받은 발화 길이를 기록한다."""
+
+    def __init__(self, texts: list[str] | None = None, conf: float = 1.0) -> None:
+        self.texts = deque(texts or [])
+        self.conf = conf
+        self.calls: list[int] = []
+
+    def recognize(self, audio: np.ndarray) -> Recognition:
+        self.calls.append(len(audio))
+        text = self.texts.popleft() if self.texts else ""
+        return Recognition(text=text, words=tuple((w, self.conf) for w in text.split()))
 
 
 class MockSpeechProb:
