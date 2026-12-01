@@ -367,3 +367,24 @@ def test_marker_lost_ahead_keeps_walking_then_detours_on_obstacle():
     c = MarkerApproach(cfg, 1)                                  # 옆에 있던 마커를 놓치면 예전처럼 둘러보기
     c.step([mk(cx=0.8, side=80)], 0.0)
     assert c.step([], 2.0).info.get("search") == "scan"
+
+
+def test_pi_avoids_at_30cm_before_esp32_stop():
+    """앞으로 걷다 초음파 30cm 안 2번 연속 → ESP32 obstacle 없이도 먼저 비켜 가기. 제자리 회전 중이면 안 함."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=12, detour_s=4, avoid_cm=30)
+    a = MarkerApproach(cfg, 1)
+    assert a.step([mk(cx=0.5, side=80)], 0.0).stride == CFG.stride_mm
+    a.on_ack(45.0, 0.1)
+    assert a.step([mk(cx=0.5, side=80)], 0.2).stride == CFG.stride_mm      # 45cm: 아직 그대로
+    a.on_ack(29.0, 0.3)
+    assert a.step([mk(cx=0.5, side=85)], 0.4).stride == CFG.stride_mm      # 한 번은 무시 (튀는 값)
+    a.on_ack(28.0, 0.5)
+    s = a.step([mk(cx=0.5, side=88)], 0.6)
+    assert s.info.get("maneuver") == "back"                                # 두 번 연속 → 비켜 가기
+    b = MarkerApproach(dataclasses.replace(cfg, search_turn_deg=30, search_s=47), 1)
+    b.step([], 0.0)
+    b.step([], 2.0)                                                        # 둘러보기 (보폭 0)
+    b.on_ack(20.0, 2.1)
+    b.on_ack(20.0, 2.3)
+    assert b.step([], 2.4).info.get("search") == "scan"                    # 제자리 회전 중엔 안 함

@@ -45,6 +45,7 @@ class ApproachConfig:
     block_cm: float | None = None   # 다가가다 마커를 놓쳤을 때 앞이 이보다 가까우면 "물체가 가림" → 비켜 가기
     blind_s: float = 0.0            # 거의 정면의 마커를 놓치면 둘러보기 전에 이만큼 그 방향으로 더 걷기. 0이면 안 함
     blind_off: float = 0.15         # "거의 정면": 마지막으로 본 가로 치우침이 이보다 작을 때
+    avoid_cm: float | None = None   # 앞으로 걷다 초음파가 이 안을 2번 연속이면 Pi가 먼저 비켜 가기. None이면 ESP32 정지만
     explore_s: float = 180.0       # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
@@ -58,7 +59,8 @@ class ApproachConfig:
                   search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s,
                   explore_walk_s=s.nav_explore_walk_s, explore_avoid_s=s.nav_explore_avoid_s,
                   explore_s=s.nav_explore_s, back_s=s.nav_back_s, detour_s=s.nav_detour_s,
-                  clear_cm=s.nav_clear_cm, block_cm=s.nav_block_cm, blind_s=s.nav_blind_s)
+                  clear_cm=s.nav_clear_cm, block_cm=s.nav_block_cm, blind_s=s.nav_blind_s,
+                  avoid_cm=s.nav_avoid_cm)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -99,6 +101,8 @@ class MarkerApproach:
         self._after_man: str | None = None          # 동작이 끝나면 다시 시작할 찾기 단계
         self._block_for: float | None = None        # "물체가 마커를 가림" 비켜 가기를 한 놓침 (마지막으로 본 시각)
         self._avoided_for: float | None = None      # 비켜 가기를 한 놓침 (그 뒤에는 앞으로 더 걷지 않고 둘러보기)
+        self._near_n = 0                            # 초음파가 avoid_cm 안으로 연속 읽힌 횟수
+        self._last_stride = 0                       # 직전에 보낸 보폭 (앞으로 걷는 중인지)
 
     def _set_phase(self, phase: str, now: float) -> None:
         self._phase, self._phase_start = phase, now
@@ -155,6 +159,8 @@ class MarkerApproach:
         if front_cm is not None and not (0 < front_cm <= self.cfg.bad_cm):
             front_cm = None                         # 측정 실패 (6553.5 등)
         self._last_cm = front_cm
+        lim = self.cfg.avoid_cm
+        self._near_n = self._near_n + 1 if (lim is not None and front_cm is not None and front_cm < lim) else 0
         if self._phase == "scan" and self._man is None and front_cm is not None:
             self._scan_log.append((now - self._phase_start, float(front_cm)))
 
@@ -215,9 +221,22 @@ class MarkerApproach:
         return max(cand, key=lambda m: m.side_px) if cand else None
 
     def step(self, markers: list[MarkerObs], now: float) -> NavStep:
-        cfg = self.cfg
         if self._start is None:
             self._start = now
+        # 앞으로 걷는 중 초음파가 avoid_cm 안을 2번 연속 → ESP32 정지(25cm)를 기다리지 않고 먼저 비켜 간다
+        # (A 요청 2026-12-01: 50cm 밖 물체도 걸어가다 30cm가 되면 비켜 가기). ESP32 25cm 정지는 안전장치로 그대로.
+        if (self.cfg.avoid_cm is not None and self._near_n >= 2 and self._last_stride > 0
+                and (self._man is None or self._man[self._man_i][0] == "detour")):
+            self._near_n = 0
+            searching = self._explore_start is not None and self._phase == "walk"
+            if self._explore_start is None or searching:
+                self._start_avoid(now, searching)
+        s = self._step(markers, now)
+        self._last_stride = s.stride if s.action == "move" else 0
+        return s
+
+    def _step(self, markers: list[MarkerObs], now: float) -> NavStep:
+        cfg = self.cfg
         man = self._maneuver_step(now)          # 뒤로·돌기·돌아가기 중이면 그게 먼저
         if man is not None:
             return man
