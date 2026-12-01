@@ -42,6 +42,7 @@ class ApproachConfig:
     back_s: float = 0.0             # 앞이 막히면(obstacle) 먼저 이만큼 뒤로 걷기. 0이면 안 함
     detour_s: float = 0.0           # 마커로 가다 막혔을 때: 뒤로 → 돌기 → 이만큼 앞으로 (돌아가기). 0이면 안 함
     clear_cm: float | None = None   # 제자리 둘러보기 전 앞이 이보다 가까우면 먼저 뒤로 (벽에 붙어 돌다 부딪힘 방지)
+    block_cm: float | None = None   # 다가가다 마커를 놓쳤을 때 앞이 이보다 가까우면 "물체가 가림" → 비켜 가기
     explore_s: float = 180.0       # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
@@ -55,7 +56,7 @@ class ApproachConfig:
                   search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s,
                   explore_walk_s=s.nav_explore_walk_s, explore_avoid_s=s.nav_explore_avoid_s,
                   explore_s=s.nav_explore_s, back_s=s.nav_back_s, detour_s=s.nav_detour_s,
-                  clear_cm=s.nav_clear_cm)
+                  clear_cm=s.nav_clear_cm, block_cm=s.nav_block_cm)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -94,6 +95,7 @@ class MarkerApproach:
         self._man_i = 0
         self._man_start = 0.0
         self._after_man: str | None = None          # 동작이 끝나면 다시 시작할 찾기 단계
+        self._block_for: float | None = None        # "물체가 마커를 가림" 비켜 가기를 한 놓침 (마지막으로 본 시각)
 
     def _set_phase(self, phase: str, now: float) -> None:
         self._phase, self._phase_start = phase, now
@@ -124,10 +126,14 @@ class MarkerApproach:
             return
         if self._man is not None and self._man[self._man_i][0] != "detour":
             return                                  # 이미 피하는 중 (돌아가다 또 막히면 다시)
-        cfg = self.cfg
         searching = self._explore_start is not None
         if searching and self._phase != "walk":
             return                                  # 제자리 회전 중엔 막히지 않음 (보폭 0)
+        self._start_avoid(now, searching)
+
+    def _start_avoid(self, now: float, searching: bool) -> None:
+        """뒤로 → 약 90° 돌기(좌우 번갈아) → 찾는 중이면 다시 걷기 / 마커로 가던 중이면 비켜 가기."""
+        cfg = self.cfg
         self._avoid_flip = -self._avoid_flip
         turn = self._avoid_flip * int(min(cfg.search_turn_deg or 30, cfg.max_angle_deg))
         steps = [("back", -int(cfg.stride_mm), 0, cfg.back_s), ("avoid", 0, turn, cfg.explore_avoid_s)]
@@ -217,6 +223,17 @@ class MarkerApproach:
             since = now - (self._last_seen if self._last_seen is not None else self._start)
             if since <= cfg.lost_s:
                 return NavStep("hold", info={"missing_s": round(since, 2)})
+            if (self._explore_start is None and self._last_seen is not None and cfg.block_cm is not None
+                    and self._block_for != self._last_seen          # 같은 놓침에는 한 번만 (비켜 간 뒤엔 둘러보기)
+                    and self._last_cm is not None and self._last_cm < cfg.block_cm):
+                self._block_for = self._last_seen
+                # 다가가다 놓쳤는데 바로 앞에 물체 → 물체가 마커를 가린 것. 둘러보면 계속 가려져 한 바퀴를 돈다
+                # (실기기 2026-12-01: 28cm에서 가려짐, 25cm 정지 전이라 obstacle 없음) → 비켜 가기
+                self._last_cm = None                # 같은 값으로 다시 들어오지 않게
+                self._start_avoid(now, searching=False)
+                man = self._maneuver_step(now)
+                if man is not None:
+                    return man
             # 둘러보기(제자리 한 바퀴) → 없으면 조금 걷기 → 다시 둘러보기 … (explore_s까지).
             # 걷는 중 카메라가 흔들려 잘 못 보므로 주로 서서 둘러볼 때 찾는다. 걷다가 장애물이면 돌아서 다른 쪽으로.
             # 가장 트인 쪽: 둘러보는 동안 ESP32가 보낸 앞 거리(front_cm)로 고른다 (on_ack).

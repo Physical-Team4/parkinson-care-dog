@@ -323,3 +323,24 @@ def test_after_detour_search_turns_back_toward_marker():
         a.step([], 13.5)                                        # detour
         s = a.step([], 19.5)                                    # 마커 안 보임 → 둘러보기
         assert s.info.get("search") == "scan" and s.angle == -avoid
+
+
+def test_marker_hidden_by_close_object_detours_instead_of_full_scan():
+    """다가가다 마커를 놓쳤는데 앞 40cm 안에 물체 → 가린 것으로 보고 비켜 가기 (한 번만), 그다음엔 둘러보기."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4, search_turn_deg=30, search_s=40,
+                              explore_walk_s=15, block_cm=40)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.5, side=80)], 0.0)
+    a.on_ack(28.5, 0.1)                                         # 25cm 전이라 obstacle 없음
+    s = a.step([], 2.0)
+    assert s.info.get("maneuver") == "back"
+    names = [a.step([], t).info.get("maneuver") for t in (5.0, 15.5)]
+    assert names == ["avoid", "detour"]
+    a.on_ack(30.0, 18.0)                                        # 비켜 간 뒤에도 가까워도 또 비켜 가지 않음
+    s = a.step([], 20.0)
+    assert s.info.get("search") == "scan"
+    a2 = MarkerApproach(cfg, 1)                                 # 앞이 트였으면 예전처럼 둘러보기
+    a2.step([mk(cx=0.5, side=80)], 0.0)
+    a2.on_ack(52.0, 0.1)
+    assert a2.step([], 2.0).info.get("search") == "scan"
