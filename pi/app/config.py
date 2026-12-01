@@ -229,6 +229,8 @@ class Settings:
     nav_clear_cm: float | None = 30.0   # 둘러보기(제자리 회전) 전 앞이 이보다 가까우면 먼저 뒤로
     nav_block_cm: float | None = 48.0   # 다가가다 마커를 놓쳤을 때 앞이 이보다 가까우면 물체가 가린 것 → 둘러보지 않고 비켜 가기
                                         # 실기기 2026-12-01: 47.2cm에서 가려졌는데 40이라 놓침 → 48 (초음파는 50 이상 = 아무것도 없음)
+    nav_blind_s: float = 8.0            # 거의 정면의 마커를 놓치면(50cm 밖 물체가 가림) 둘러보기 전에 그 방향으로 더 걷기 (≈ 50cm).
+                                        # 물체에 닿으면 obstacle → 비켜 가기. 실기기 2026-12-01: 바로 둘러보기로 110초 손해
     nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 

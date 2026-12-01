@@ -344,3 +344,26 @@ def test_marker_hidden_by_close_object_detours_instead_of_full_scan():
     a2.step([mk(cx=0.5, side=80)], 0.0)
     a2.on_ack(52.0, 0.1)
     assert a2.step([], 2.0).info.get("search") == "scan"
+
+
+def test_marker_lost_ahead_keeps_walking_then_detours_on_obstacle():
+    """거의 정면의 마커를 놓치고 앞 50cm 안에 아무것도 없으면(먼 물체가 가림) 둘러보기 전에 앞으로 더 걷기.
+    물체에 닿으면 비켜 가기, 시간이 지나면 둘러보기."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4, search_turn_deg=30, search_s=40,
+                              explore_walk_s=15, block_cm=48, blind_s=8)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.55, side=80)], 0.0)
+    a.on_ack(51.8, 0.1)                                         # 50cm 안 아무것도 없음
+    s = a.step([], 2.0)
+    assert (s.stride, s.angle) == (CFG.stride_mm, 0) and "blind_s" in s.info   # 앞으로 계속
+    a.on_reject("obstacle", 5.0)                                # 상자에 닿음
+    assert a.step([], 5.2).info.get("maneuver") == "back"
+    b = MarkerApproach(cfg, 1)                                  # 아무것도 안 닿으면 8초 뒤 둘러보기
+    b.step([mk(cx=0.55, side=80)], 0.0)
+    b.on_ack(51.8, 0.1)
+    assert "blind_s" in b.step([], 9.0).info
+    assert b.step([], 10.0).info.get("search") == "scan"
+    c = MarkerApproach(cfg, 1)                                  # 옆에 있던 마커를 놓치면 예전처럼 둘러보기
+    c.step([mk(cx=0.8, side=80)], 0.0)
+    assert c.step([], 2.0).info.get("search") == "scan"
