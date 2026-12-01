@@ -1,5 +1,14 @@
 # 대시보드 수정 진행 기록 (담당: D 신효섭)
 
+# 2026-12-01 MechDog 배터리 "측정 불가" 표시
+
+- **실기기 관찰 (COM10 보드)**: 11-30 업로드 후 status가 계속 `dog_battery_mv` 12660, `mode` `charging`, `dog_battery_pct` null. 전원 스위치를 켜도, 재시작해도 같음.
+- **원인 확인**: REPL에서 `Hiwonder.Battery_power()` 20번 모두 12660. 펌웨어가 쓰는 ADC(Pin 34)를 직접 읽으니 `read()` 4095(최댓값), `read_uv()` 3,165,000 → 3.165V × 4 = 12660.
+  → 실제 전압이 아니라 측정 회로가 포화된 값. 11-30 중앙값 필터는 원인이 아님. 하드웨어 원인(3S 배터리 / 측정선 미연결 / 외부 전원)은 **미확인**.
+- **수정**: 12660 이상(`esp32/config.py` `DOG_BATTERY_SATURATED_MV`)은 측정 불가 → 잔량 null, `charging`으로 보내지 않음 (`esp32/drivers/battery.py` `saturated()`).
+  대시보드 `connectionRows`: ESP32 응답 중 + 잔량 null + 충전 아님 → 잔량 "측정 불가 (배터리 전압을 읽지 못함)", 충전 "확인 불가 (배터리 전압 측정 불가)". 시리얼·DB·Pi 형식 변경 없음.
+- **테스트**: ✅ esp32 pytest 68, 대시보드 node 33 통과. 🤖 보드 재업로드 후 대시보드 표시 확인 필요, 하드웨어 원인 확인 필요 (배터리 라벨·멀티미터).
+
 # 2026-11-30 기능 수정·오류 개선 (요청 1~11)
 
 기준 커밋: main `1c7679a` (PR #65까지). 작업 브랜치 `feat/dashboard-1130-fixes` (push 안 함).

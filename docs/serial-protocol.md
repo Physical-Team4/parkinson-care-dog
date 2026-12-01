@@ -62,6 +62,8 @@
   예전에는 5초마다 한 번 읽은 값을 그대로 써서 서보 순간 전압 강하·잡음에 10%p 넘게 흔들렸다. 15초 안에 읽은 값이 없으면 `null` (예전 값 유지 안 함).
   `charging`(외부 전원) 판정도 같은 중앙값으로 → 한 번 튄 값으로 깜빡이지 않음. **충전 신호선이 없어** 만충 LiPo(8.4V)와 충전 중은 구분 못 함 ([todo.md](todo.md) "MechDog 충전 감지").
   전압은 펌웨어 `Hiwonder.Battery_power()`(mV, 2026-11-27 확인). `DOG_BATTERY_MAX_VALID_MV`(8.9V)보다 높으면 LiPo가 아닌 외부 전원(보조배터리 등)으로 보고 `null` ([mechdog-motion.md](mechdog-motion.md#배터리-전압)).
+  **측정 불가** (2026-12-01, D): 중앙값이 `DOG_BATTERY_SATURATED_MV`(12660) 이상이면 측정 회로(ADC Pin 34)가 최댓값(4095)에 걸린 것 → `dog_battery_pct` `null`이고 `charging`으로도 보내지 않는다 (`mode`는 `idle`).
+  대시보드는 ESP32 응답 중 + 잔량 `null` + 충전 아님을 잔량·충전 모두 "측정 불가"로 표시. 메시지 형식은 그대로 (Pi·DB 변경 없음).
 - `robot_tipped` (`esp32/services/tilt.py`): IMU `read_angle()` 기울기 X(좌우)나 Y(앞뒤)가 `TIP_ANGLE_DEG`(45°) 이상인 상태가
   `TIP_HOLD_MS`(1초) 이어지면 true, 둘 다 `TIP_CLEAR_DEG`(30°) 미만으로 `TIP_CLEAR_MS`(2초) 이어지면 false (잠깐 들거나 부딪힌 것은 무시).
   IMU를 못 쓰면 `null`. IMU는 기울기만 주고 방향(yaw)은 없음. true가 되면 Supabase 트리거가 `robot_tipped` 알람(warning)을 만든다.

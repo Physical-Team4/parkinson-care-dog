@@ -11,6 +11,10 @@
 #   3. %는 DOG_BATTERY_HYSTERESIS_PCT 이상 바뀔 때만 새 값으로 (1%p 사이 깜빡임 방지).
 #   4. 창 안에 읽은 값이 하나도 없으면 None — 예전 값이나 지어낸 값을 보내지 않는다.
 # 실제 잔량 곡선이 직선이 아니고(LiPo), 보행 중 전압은 낮게 나온다 → %는 추정치. 멀티미터 비교는 docs/todo.md.
+#
+# 측정 불가 (2026-12-01, D): 중앙값이 DOG_BATTERY_SATURATED_MV 이상이면 측정 회로(ADC)가 최댓값에 걸린 것.
+#   실제 전압을 모르므로 %는 None, external_power()도 False ("충전 중"으로 단정하지 않음).
+#   대시보드는 ESP32 응답 중 + 잔량 없음 + 충전 아님을 "측정 불가"로 표시 (dashboard/static/js/model.js connectionRows).
 import utime
 
 import config
@@ -69,12 +73,18 @@ class Battery:
         self._sample(now)
         return median([v for (_, v) in self._samples])
 
+    def saturated(self, now):
+        """측정 회로가 최댓값에 걸려 전압을 잴 수 없으면 True (중앙값 >= DOG_BATTERY_SATURATED_MV)."""
+        mv = self.mv(now)
+        sat = getattr(config, "DOG_BATTERY_SATURATED_MV", None)
+        return mv is not None and sat is not None and mv >= sat
+
     def external_power(self, now):
-        """충전기·보조배터리 등 외부 전원이 꽂혀 있으면 True (중앙값 전압 > DOG_BATTERY_MAX_VALID_MV).
+        """충전기 등 외부 전원이 꽂혀 있으면 True (DOG_BATTERY_MAX_VALID_MV < 중앙값 전압, 측정 불가 값은 제외).
         ESP32에는 충전 신호선이 없어 전압으로만 추정한다 → 만충 LiPo(8.4V)와 충전 중(8.4V)은 구분 못 함."""
         mv = self.mv(now)
         max_valid = config.DOG_BATTERY_MAX_VALID_MV
-        return mv is not None and max_valid is not None and mv > max_valid
+        return mv is not None and max_valid is not None and mv > max_valid and not self.saturated(now)
 
     def pct(self, now):
         mv = self.mv(now)
@@ -91,6 +101,8 @@ class Battery:
             reason = "no reading"
         elif config.DOG_BATTERY_EMPTY_MV is None or config.DOG_BATTERY_FULL_MV is None:
             reason = "DOG_BATTERY_*_MV None"
+        elif self.saturated(now):
+            reason = "unmeasurable: ADC saturated " + str(mv) + "mV >= DOG_BATTERY_SATURATED_MV"
         elif raw is None:
             reason = "external power? " + str(mv) + "mV > DOG_BATTERY_MAX_VALID_MV"
         if reason != self._warned:

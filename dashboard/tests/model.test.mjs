@@ -68,7 +68,7 @@ test("connectionRows: 안 보낸 값은 측정값처럼 보이지 않게 데이�
   const v = {status: {esp32_ok: true, mode: "walking", dog_battery_pct: null, pi_battery_pct: 55, pi_charging: null, received_at: "2026-11-26T01:00:00Z"}, online: true};
   const c = M.connectionRows(v);
   assert.equal(c.dogBattery[0], "none");
-  assert.match(c.dogBattery[1], /데이터 없음/);
+  assert.match(c.dogBattery[1], /측정 불가/);
   assert.deepEqual(c.piBattery.slice(0, 2), ["value", 55]);
   assert.equal(c.piCharging[0], "none");
   assert.equal(c.esp[0], "ok");
@@ -80,7 +80,16 @@ test("connectionRows: 안 보낸 값은 측정값처럼 보이지 않게 데이�
   assert.equal(chg.dogCharging[0], "on");
   assert.match(chg.dogBattery[1], /잔량 측정 불가/);
   assert.deepEqual(M.connectionRows({...v, status: {...v.status, mode: "charging", dog_battery_pct: 80}}).dogBattery.slice(0, 2), ["value", 80]);
-  assert.equal(M.connectionRows({...v, status: {...v.status, mode: "idle"}}).dogCharging[0], "off");   // 충전기 분리 → 해제
+  assert.equal(M.connectionRows({...v, status: {...v.status, mode: "idle", dog_battery_pct: 80}}).dogCharging[0], "off");   // 충전기 분리 → 해제
+});
+
+test("connectionRows: 배터리 전압을 못 재면(ADC 포화 등) 잔량·충전 모두 측정 불가, 충전 중으로 단정하지 않음", () => {
+  const idle = {status: {esp32_ok: true, mode: "idle", dog_battery_pct: null, received_at: "2026-12-01T01:00:00Z"}, online: true};
+  const c = M.connectionRows(idle);
+  assert.deepEqual(c.dogBattery.slice(0, 2), ["none", "측정 불가 (배터리 전압을 읽지 못함)"]);
+  assert.equal(c.dogCharging[0], "none");
+  assert.match(c.dogCharging[1], /측정 불가/);
+  assert.equal(M.connectionRows({...idle, status: {...idle.status, esp32_ok: false}}).dogBattery[1], "알 수 없음 (MechDog 응답 없음)");
 });
 
 test("connectionRows: 로봇 신호가 끊기면 '충전 중'·잔량을 지금 값처럼 유지하지 않음 (마지막 값은 따로)", () => {
