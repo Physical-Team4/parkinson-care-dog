@@ -46,12 +46,19 @@
 | `med_due` | `due` | F1 복약 시간 도래 | 발생 시 |
 | `med_ok` | `due`, `method`:"touch" | F1 터치로 확인 | 발생 시 |
 | `med_missed` | `due` | F1 30분 미확인 | 발생 시 |
-| `gait_end` | `started_ms`, `ended_ms`, `avg_bpm`, `stop_count`, `restart_count` | F3 세션 종료 요약 | 발생 시 |
+| `gait_end` | `started_ms`, `ended_ms`, `avg_bpm`, `target_bpm?`, `stop_count`, `restart_count` | F3 세션 종료 요약 | 발생 시 |
 | `ack` | `id`, `ok`, `err?` | 명령 응답 | — |
 
 - `mode`: `idle` / `walking` / `paused`(ToF 대기) / `medication` / `alarm` / `charging` (초안)
   - `charging` (2026-11-27 추가, D): 대기 중에 전원 전압이 `DOG_BATTERY_MAX_VALID_MV`보다 높음 = 충전기·외부 전원 연결. 이때 `dog_battery_pct`는 `null`.
     우선순위 보행 > 복약 알림 > 충전 > 대기. 멈춰 있는 모드라 F7 누적에는 영향 없음 (이동 모드 아님). 대시보드는 "충전 중"으로 표시.
+- F3 리듬 큐잉 (`esp32/services/rhythm.py`, 2026-12-01 C):
+  - `walk`를 받으면 뒤 ToF가 있을 때 먼저 `paused`로 사람을 기다린다 (박자음·레이저는 계속). 사람이 `follow_limit_cm` 안에 `FOLLOW_FOUND_CONFIRM_MS` 이어지면 `walking`.
+  - 걷다가 `FOLLOW_LOST_CONFIRM_MS` 동안 사람이 없으면 `paused` (`stop_count` +1), 다시 나타나면 `walking` (`restart_count` +1). 처음 사람을 찾아 출발하는 것은 세지 않는다.
+  - `FOLLOW_LOST_END_MS` 동안 계속 없으면 보행을 끝낸다. ToF가 없으면(`TOF_ENABLED = False`·센서 못 찾음) 기다리지 않고 바로 걷는다.
+  - 보행이 끝나면(`stop`·사람 놓침) `gait_end` 1번 (사람이 한 번도 안 와서 걷지 않고 끝나면 보내지 않음). Pi는 `gait_sessions`에 넣는다 (`robot_controller.gait_session_from_msg`). `started_ms`·`ended_ms`는 ESP32 `ticks_ms` (Pi는 받은 시각 − 길이로 시작 시각 계산), `avg_bpm`은 보행 동안 박자의 시간 가중 평균, `target_bpm`은 `walk`로 받은 박자 (2026-12-01 추가, 선택 필드).
+  - 이미 보행 중에 `walk`가 또 오면 세션을 새로 시작하지 않고 박자만 바꾼다.
+  - `follow_distance_cm`: 보행 중(`walking`·`paused`) 뒤 ToF 거리(최근 5개 중앙값), 못 재거나 보행 중이 아니면 `null`.
 - F1 복약 (`esp32/services/medication.py`):
   - `now`를 한 번도 못 받았으면 복약 알림을 하지 않는다 (`# warn:` 출력). 시각을 추측하지 않는다.
   - 복약 시각이 되면 `med_due` 1번 + MP3 `MP3_TRACK_MEDICATION`. 시각을 막 맞췄을 때 30분 안에 지난 복약은 바로 알리고, 그보다 오래된 것은 건너뛴다.

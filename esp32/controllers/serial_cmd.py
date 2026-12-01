@@ -163,7 +163,7 @@ class SerialCommands:
             "dog_battery_pct": battery.pct(now),   # LiPo가 아니거나 못 읽으면 None (drivers/battery.py)
             "follow_distance_cm": rhythm.follow_distance_cm,
             "laser_on": laser.is_on(),
-            "bpm": rhythm.bpm if rhythm.mode == "walking" else None,
+            "bpm": rhythm.bpm if rhythm.mode != "idle" else None,   # paused(사람 기다림)에도 박자음은 계속
             "robot_tipped": tilt.tipped,  # IMU 기울기 (services/tilt.py). IMU 없으면 None
             # 진단용 (2026-11-30): 잔량·충전 판정에 쓴 전압 중앙값(mV). Pi는 아직 대시보드로 보내지 않음
             # (robot_status에 열 없음, docs/serial-protocol.md). 시리얼 모니터·PC 중계로 충전기 연결 시 실측할 때 사용

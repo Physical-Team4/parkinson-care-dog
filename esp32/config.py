@@ -19,10 +19,13 @@ LASER_PIN = 23              # 확인됨 (2026-11-27, C): 핀 찾기 테스트에
 # ── 내장: 머리 발광 초음파 RGB 눈 (IIC1). 터치 피드백 ──
 EYES_I2C_BUS = 1
 
-# ── 포트 1: VL53L1X (IIC2) ──
-TOF_I2C_BUS = 2
+# ── 포트 1: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
+TOF_I2C_BUS = 1             # 먼저 찾을 버스. 실기기 scan()에서 버스 1에 0x29 (C, Tof_test.py). 없으면 다른 버스도 찾음
 TOF_ADDR = 0x29
-TOF_ENABLED = False         # TODO(C): 핀 순서·VCC 전압 확인 후 True
+TOF_ENABLED = True          # 켬 (2026-12-01 C): Tof_test.py로 거리 읽기 확인. False면 사람을 기다리지 않고 바로 걷는다
+TOF_READ_MS = 50            # 새 측정 확인 간격
+TOF_STALE_MS = 500          # 이 시간 새 측정이 없으면 값 버림 (센서 멈춤)
+TOF_MEDIAN_N = 5            # 최근 몇 개의 중앙값을 쓸지
 
 # ── 포트 2: MP3 (IIC1) ──
 MP3_I2C_BUS = 1             # pinmap 기준 IIC1. TODO(C·D): 실기기 테스트에서는 IIC2로도 재생됨 → 실제 연결 포트 확인
@@ -83,7 +86,10 @@ MED_BEEP_REPEAT_MS = 60 * 1000   # 확인할 때까지 이 간격으로 다시 �
 BPM_MIN = 80
 BPM_MAX = 110
 BPM_DEFAULT = 96
-FOLLOW_LIMIT_CM_DEFAULT = 150
+FOLLOW_LIMIT_CM_DEFAULT = 150   # 뒤 사람이 이보다 멀면(또는 안 보이면) 놓침. Pi settings.follow_limit_cm로 덮어씀
+FOLLOW_FOUND_CONFIRM_MS = 700   # 사람이 이만큼 이어서 보이면 출발·다시 출발 (mainboard.py 실기기 값)
+FOLLOW_LOST_CONFIRM_MS = 1000   # 걷다가 이만큼 안 보이면 멈춰 기다림 (stop_count)
+FOLLOW_LOST_END_MS = 10000      # 이만큼 계속 안 보이면 보행 끝 (gait_end)
 LASER_BLINK_MS = 100        # 박자마다 켜지는 시간
 
 # ── F3 보행 (services/gait.py). 실기기 테스트 값 ──
