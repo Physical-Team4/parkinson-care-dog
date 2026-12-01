@@ -35,12 +35,19 @@ class ApproachConfig:
     search_s: float = 45.0          # 한 번 둘러보기(제자리 회전) 시간 (M0: 약 9°/s → 40초 ≈ 한 바퀴)
     explore_walk_s: float = 0.0     # 둘러봐도 없으면 이만큼 앞으로 걷고 다시 둘러보기. 0이면 둘러보기 한 번 뒤 놓침
     explore_avoid_s: float = 10.0   # 걷다가 앞 장애물(ESP32 "obstacle")이면 이만큼 제자리 회전 후 다시 걷기 (≈ 90°)
-    open_cap_cm: float = 150.0      # 가장 트인 쪽 고를 때 이보다 먼 값은 같게 봄 (M0: 150cm 이상은 들쭉날쭉)
+    open_cap_cm: float = 50.0       # 가장 트인 쪽 고를 때 이보다 먼 값은 같게("트임") 봄. 실기기 2026-12-01: 아무것도
+                                    # 없으면 방향·머리 기울기와 상관없이 51~52(측정 한계로 추정), 가끔 145·406 튐 → 50
     open_tol_cm: float = 5.0        # 가장 먼 값에서 이만큼 안이면 "트임"으로 보고, 트인 구간이 가장 넓은 곳의 가운데로
     bad_cm: float = 1000.0          # 이보다 큰 front_cm은 측정 실패로 버림 (실기기 6553.5 = 65535/10)
     back_s: float = 0.0             # 앞이 막히면(obstacle) 먼저 이만큼 뒤로 걷기. 0이면 안 함
     detour_s: float = 0.0           # 마커로 가다 막혔을 때: 뒤로 → 돌기 → 이만큼 앞으로 (돌아가기). 0이면 안 함
     clear_cm: float | None = None   # 제자리 둘러보기 전 앞이 이보다 가까우면 먼저 뒤로 (벽에 붙어 돌다 부딪힘 방지)
+    block_cm: float | None = None   # 다가가다 마커를 놓쳤을 때 앞이 이보다 가까우면 "물체가 가림" → 비켜 가기
+    blind_s: float = 0.0            # 거의 정면의 마커를 놓치면 둘러보기 전에 이만큼 그 방향으로 더 걷기. 0이면 안 함
+    blind_off: float = 0.15         # "거의 정면": 마지막으로 본 가로 치우침이 이보다 작을 때
+    avoid_cm: float | None = None   # 앞으로 걷다 초음파가 이 안을 2번 연속이면 Pi가 먼저 비켜 가기. None이면 ESP32 정지만
+    post_detour_scan_s: float = 0.0  # 비켜 간 뒤 마커 쪽으로 이만큼만 둘러보고, 없으면 같은 쪽으로 한 번 더 비켜 가기. 0이면 끔
+    detour_tries: int = 2           # 같은 놓침에 비켜 가기 최대 횟수 (그 뒤엔 일반 찾기)
     explore_s: float = 180.0       # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
 
@@ -54,7 +61,8 @@ class ApproachConfig:
                   search_turn_deg=s.nav_search_turn_deg, search_s=s.nav_search_s,
                   explore_walk_s=s.nav_explore_walk_s, explore_avoid_s=s.nav_explore_avoid_s,
                   explore_s=s.nav_explore_s, back_s=s.nav_back_s, detour_s=s.nav_detour_s,
-                  clear_cm=s.nav_clear_cm)
+                  clear_cm=s.nav_clear_cm, block_cm=s.nav_block_cm, blind_s=s.nav_blind_s,
+                  avoid_cm=s.nav_avoid_cm, post_detour_scan_s=s.nav_post_detour_scan_s)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -93,6 +101,12 @@ class MarkerApproach:
         self._man_i = 0
         self._man_start = 0.0
         self._after_man: str | None = None          # 동작이 끝나면 다시 시작할 찾기 단계
+        self._block_for: float | None = None        # "물체가 마커를 가림" 비켜 가기를 한 놓침 (마지막으로 본 시각)
+        self._avoided_for: float | None = None      # 비켜 가기를 한 놓침 (그 뒤에는 앞으로 더 걷지 않고 둘러보기)
+        self._near_n = 0                            # 초음파가 avoid_cm 안으로 연속 읽힌 횟수
+        self._avoid_dir = 0                         # 마지막 비켜 가기 회전 각도 (부호 = 방향)
+        self._detour_n = 0                          # 같은 놓침에 비켜 간 횟수
+        self._last_stride = 0                       # 직전에 보낸 보폭 (앞으로 걷는 중인지)
 
     def _set_phase(self, phase: str, now: float) -> None:
         self._phase, self._phase_start = phase, now
@@ -123,15 +137,28 @@ class MarkerApproach:
             return
         if self._man is not None and self._man[self._man_i][0] != "detour":
             return                                  # 이미 피하는 중 (돌아가다 또 막히면 다시)
-        cfg = self.cfg
         searching = self._explore_start is not None
         if searching and self._phase != "walk":
             return                                  # 제자리 회전 중엔 막히지 않음 (보폭 0)
+        self._start_avoid(now, searching)
+
+    def _start_avoid(self, now: float, searching: bool) -> None:
+        """뒤로 → 약 90° 돌기(좌우 번갈아) → 찾는 중이면 다시 걷기 / 마커로 가던 중이면 비켜 가기."""
+        cfg = self.cfg
+        self._avoided_for = self._last_seen
         self._avoid_flip = -self._avoid_flip
         turn = self._avoid_flip * int(min(cfg.search_turn_deg or 30, cfg.max_angle_deg))
+        self._avoid_dir = turn
+        if not searching:
+            self._detour_n = 1
         steps = [("back", -int(cfg.stride_mm), 0, cfg.back_s), ("avoid", 0, turn, cfg.explore_avoid_s)]
         if not searching:
             steps.append(("detour", int(cfg.stride_mm), 0, cfg.detour_s))
+            # 비켜 가려고 돈 만큼 마커는 반대쪽에 있다 → 다시 찾을 때 돌았던 반대쪽으로 둘러본다
+            # (실기기 2026-12-01: 마지막으로 본 쪽 = 거의 정면이라 방향이 무작위 → 반대로 돌면 거의 한 바퀴)
+            sign = 1 if cfg.invert_turn else -1
+            back_turn = -turn                       # 둘러보기 회전이 이 부호가 되도록 _last_off를 맞춘다
+            self._last_off = 1.0 if (back_turn > 0) == (sign > 0) else -1.0
         self._start_maneuver(steps, now, "walk" if searching else None)
 
     def on_ack(self, front_cm: float | None, now: float) -> None:
@@ -139,6 +166,8 @@ class MarkerApproach:
         if front_cm is not None and not (0 < front_cm <= self.cfg.bad_cm):
             front_cm = None                         # 측정 실패 (6553.5 등)
         self._last_cm = front_cm
+        lim = self.cfg.avoid_cm
+        self._near_n = self._near_n + 1 if (lim is not None and front_cm is not None and front_cm < lim) else 0
         if self._phase == "scan" and self._man is None and front_cm is not None:
             self._scan_log.append((now - self._phase_start, float(front_cm)))
 
@@ -199,9 +228,22 @@ class MarkerApproach:
         return max(cand, key=lambda m: m.side_px) if cand else None
 
     def step(self, markers: list[MarkerObs], now: float) -> NavStep:
-        cfg = self.cfg
         if self._start is None:
             self._start = now
+        # 앞으로 걷는 중 초음파가 avoid_cm 안을 2번 연속 → ESP32 정지(25cm)를 기다리지 않고 먼저 비켜 간다
+        # (A 요청 2026-12-01: 50cm 밖 물체도 걸어가다 30cm가 되면 비켜 가기). ESP32 25cm 정지는 안전장치로 그대로.
+        if (self.cfg.avoid_cm is not None and self._near_n >= 2 and self._last_stride > 0
+                and (self._man is None or self._man[self._man_i][0] == "detour")):
+            self._near_n = 0
+            searching = self._explore_start is not None and self._phase == "walk"
+            if self._explore_start is None or searching:
+                self._start_avoid(now, searching)
+        s = self._step(markers, now)
+        self._last_stride = s.stride if s.action == "move" else 0
+        return s
+
+    def _step(self, markers: list[MarkerObs], now: float) -> NavStep:
+        cfg = self.cfg
         man = self._maneuver_step(now)          # 뒤로·돌기·돌아가기 중이면 그게 먼저
         if man is not None:
             return man
@@ -211,6 +253,25 @@ class MarkerApproach:
             since = now - (self._last_seen if self._last_seen is not None else self._start)
             if since <= cfg.lost_s:
                 return NavStep("hold", info={"missing_s": round(since, 2)})
+            if (self._explore_start is None and self._last_seen is not None and cfg.block_cm is not None
+                    and self._block_for != self._last_seen          # 같은 놓침에는 한 번만 (비켜 간 뒤엔 둘러보기)
+                    and self._last_cm is not None and self._last_cm < cfg.block_cm):
+                self._block_for = self._last_seen
+                # 다가가다 놓쳤는데 바로 앞에 물체 → 물체가 마커를 가린 것. 둘러보면 계속 가려져 한 바퀴를 돈다
+                # (실기기 2026-12-01: 28cm에서 가려짐, 25cm 정지 전이라 obstacle 없음) → 비켜 가기
+                self._last_cm = None                # 같은 값으로 다시 들어오지 않게
+                self._start_avoid(now, searching=False)
+                man = self._maneuver_step(now)
+                if man is not None:
+                    return man
+            if (self._explore_start is None and self._last_seen is not None and cfg.blind_s
+                    and self._avoided_for != self._last_seen            # 비켜 간 뒤에는 바로 둘러보기
+                    and abs(self._last_off) < cfg.blind_off and since - cfg.lost_s <= cfg.blind_s):
+                # 거의 정면의 마커로 가다 놓침 → 마커는 아직 앞에 있고 50cm 밖 물체가 가렸을 가능성이 큼 (초음파는
+                # 50cm 너머를 못 봄. 실기기 2026-12-01: 둘러보기로 110초 손해). 그 방향으로 조금 더 걷는다:
+                # 물체에 닿으면 obstacle → 비켜 가기, 마커가 다시 보이면 다가가기, 시간이 지나면 둘러보기.
+                return NavStep("move", int(cfg.stride_mm), 0,
+                               {"blind_s": round(since - cfg.lost_s, 1), "front_cm": self._last_cm})
             # 둘러보기(제자리 한 바퀴) → 없으면 조금 걷기 → 다시 둘러보기 … (explore_s까지).
             # 걷는 중 카메라가 흔들려 잘 못 보므로 주로 서서 둘러볼 때 찾는다. 걷다가 장애물이면 돌아서 다른 쪽으로.
             # 가장 트인 쪽: 둘러보는 동안 ESP32가 보낸 앞 거리(front_cm)로 고른다 (on_ack).
@@ -221,6 +282,18 @@ class MarkerApproach:
             if total > cfg.explore_s:
                 return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
             el = now - self._phase_start
+            if (self._phase == "scan" and cfg.post_detour_scan_s and self._last_seen is not None
+                    and self._avoided_for == self._last_seen and 0 < self._detour_n < cfg.detour_tries
+                    and el > cfg.post_detour_scan_s):
+                # 비켜 간 뒤 마커 쪽으로 둘러봐도 안 보임 → 아직 물체 뒤. 한 바퀴 다 돌지 말고 같은 쪽으로 더 비켜 간다
+                # (실기기 2026-12-01: 24cm만 비켜 가 계속 가려진 채 한 바퀴 → 일반 찾기로 빙글빙글)
+                self._detour_n += 1
+                self._explore_start, self._phase = None, None
+                self._start_maneuver([("avoid", 0, self._avoid_dir, cfg.explore_avoid_s),
+                                      ("detour", int(cfg.stride_mm), 0, cfg.detour_s)], now, None)
+                man = self._maneuver_step(now)
+                if man is not None:
+                    return man
             if self._phase == "scan" and el > cfg.search_s:
                 if not cfg.explore_walk_s:
                     return NavStep("lost", info={"seen": self._last_seen is not None, "searched_s": round(total, 1)})
@@ -258,6 +331,7 @@ class MarkerApproach:
             return NavStep("hold", info={"missing_s": missing})
         self._last_seen = now
         self._explore_start, self._phase = None, None
+        self._detour_n = 0
         off = m.cx - 0.5
         self._last_off = off
         dist = (estimate_distance_cm(m, cfg.marker_cm, cfg.focal_px)

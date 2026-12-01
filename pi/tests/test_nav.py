@@ -308,3 +308,106 @@ def test_run_passes_obstacle_to_approach():
     run(mock.MockCamera(), mock.MockMarkerDetector([[mk(side=100)]] * 5), AckLink(), a, hz=5, ttl_ms=600, max_s=1,
         clock=lambda: t[0], sleep=sleep, out=lambda _: None)
     assert "obstacle" in a.got
+
+
+def test_after_detour_search_turns_back_toward_marker():
+    """비켜 가려고 왼쪽(+)으로 돌았으면, 마커를 다시 찾을 때 오른쪽(-)으로 둘러본다 (한 바퀴 돌지 않게)."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4, search_turn_deg=30, search_s=40,
+                              explore_walk_s=15)
+    for _ in range(2):                                         # 좌우 번갈아도 늘 반대쪽으로
+        a = MarkerApproach(cfg, 1)
+        a.step([mk(cx=0.5, side=120)], 0.0)
+        a.on_reject("obstacle", 0.1)
+        avoid = a.step([], 3.0).angle
+        a.step([], 13.5)                                        # detour
+        s = a.step([], 19.5)                                    # 마커 안 보임 → 둘러보기
+        assert s.info.get("search") == "scan" and s.angle == -avoid
+
+
+def test_marker_hidden_by_close_object_detours_instead_of_full_scan():
+    """다가가다 마커를 놓쳤는데 앞 40cm 안에 물체 → 가린 것으로 보고 비켜 가기 (한 번만), 그다음엔 둘러보기."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4, search_turn_deg=30, search_s=40,
+                              explore_walk_s=15, block_cm=40)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.5, side=80)], 0.0)
+    a.on_ack(28.5, 0.1)                                         # 25cm 전이라 obstacle 없음
+    s = a.step([], 2.0)
+    assert s.info.get("maneuver") == "back"
+    names = [a.step([], t).info.get("maneuver") for t in (5.0, 15.5)]
+    assert names == ["avoid", "detour"]
+    a.on_ack(30.0, 18.0)                                        # 비켜 간 뒤에도 가까워도 또 비켜 가지 않음
+    s = a.step([], 20.0)
+    assert s.info.get("search") == "scan"
+    a2 = MarkerApproach(cfg, 1)                                 # 앞이 트였으면 예전처럼 둘러보기
+    a2.step([mk(cx=0.5, side=80)], 0.0)
+    a2.on_ack(52.0, 0.1)
+    assert a2.step([], 2.0).info.get("search") == "scan"
+
+
+def test_marker_lost_ahead_keeps_walking_then_detours_on_obstacle():
+    """거의 정면의 마커를 놓치고 앞 50cm 안에 아무것도 없으면(먼 물체가 가림) 둘러보기 전에 앞으로 더 걷기.
+    물체에 닿으면 비켜 가기, 시간이 지나면 둘러보기."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=10, detour_s=4, search_turn_deg=30, search_s=40,
+                              explore_walk_s=15, block_cm=48, blind_s=8)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.55, side=80)], 0.0)
+    a.on_ack(51.8, 0.1)                                         # 50cm 안 아무것도 없음
+    s = a.step([], 2.0)
+    assert (s.stride, s.angle) == (CFG.stride_mm, 0) and "blind_s" in s.info   # 앞으로 계속
+    a.on_reject("obstacle", 5.0)                                # 상자에 닿음
+    assert a.step([], 5.2).info.get("maneuver") == "back"
+    b = MarkerApproach(cfg, 1)                                  # 아무것도 안 닿으면 8초 뒤 둘러보기
+    b.step([mk(cx=0.55, side=80)], 0.0)
+    b.on_ack(51.8, 0.1)
+    assert "blind_s" in b.step([], 9.0).info
+    assert b.step([], 10.0).info.get("search") == "scan"
+    c = MarkerApproach(cfg, 1)                                  # 옆에 있던 마커를 놓치면 예전처럼 둘러보기
+    c.step([mk(cx=0.8, side=80)], 0.0)
+    assert c.step([], 2.0).info.get("search") == "scan"
+
+
+def test_pi_avoids_at_30cm_before_esp32_stop():
+    """앞으로 걷다 초음파 30cm 안 2번 연속 → ESP32 obstacle 없이도 먼저 비켜 가기. 제자리 회전 중이면 안 함."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=12, detour_s=4, avoid_cm=30)
+    a = MarkerApproach(cfg, 1)
+    assert a.step([mk(cx=0.5, side=80)], 0.0).stride == CFG.stride_mm
+    a.on_ack(45.0, 0.1)
+    assert a.step([mk(cx=0.5, side=80)], 0.2).stride == CFG.stride_mm      # 45cm: 아직 그대로
+    a.on_ack(29.0, 0.3)
+    assert a.step([mk(cx=0.5, side=85)], 0.4).stride == CFG.stride_mm      # 한 번은 무시 (튀는 값)
+    a.on_ack(28.0, 0.5)
+    s = a.step([mk(cx=0.5, side=88)], 0.6)
+    assert s.info.get("maneuver") == "back"                                # 두 번 연속 → 비켜 가기
+    b = MarkerApproach(dataclasses.replace(cfg, search_turn_deg=30, search_s=47), 1)
+    b.step([], 0.0)
+    b.step([], 2.0)                                                        # 둘러보기 (보폭 0)
+    b.on_ack(20.0, 2.1)
+    b.on_ack(20.0, 2.3)
+    assert b.step([], 2.4).info.get("search") == "scan"                    # 제자리 회전 중엔 안 함
+
+
+def test_still_hidden_after_detour_detours_again_same_side():
+    """비켜 간 뒤 마커 쪽으로 18초 둘러봐도 없으면 (아직 물체 뒤) 같은 쪽으로 한 번 더 비켜 간다. 최대 2번."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=12, detour_s=8, search_turn_deg=30, search_s=47,
+                              explore_walk_s=15, block_cm=48, post_detour_scan_s=18, detour_tries=2)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.5, side=80)], 0.0)
+    a.on_ack(35.0, 0.1)                                         # 가까운 상자가 가림 → 바로 비켜 가기
+    assert a.step([], 2.0).info.get("maneuver") == "back"
+    avoid = a.step([], 4.5).angle
+    assert a.step([], 17.0).info.get("maneuver") == "detour"
+    s = a.step([], 25.5)                                        # 비켜 간 뒤 마커 쪽(반대)으로 둘러보기
+    assert s.info.get("search") == "scan" and s.angle == -avoid
+    s = a.step([], 25.5 + 18.5)                                 # 18초 지나도 없음 → 같은 쪽으로 다시
+    assert s.info.get("maneuver") == "avoid" and s.angle == avoid
+    assert a.step([], 44.0 + 12.5).info.get("maneuver") == "detour"
+    s = a.step([], 44.0 + 12.5 + 8.5)
+    assert s.info.get("search") == "scan" and s.angle == -avoid
+    s = a.step([], 65.0 + 18.5)                                 # 두 번 비켜 갔으면 일반 찾기 (한 바퀴 계속)
+    assert s.info.get("search") == "scan"
+    assert a.step([mk(cx=0.5, side=90)], 90.0).stride > 0      # 찾으면 다가가기

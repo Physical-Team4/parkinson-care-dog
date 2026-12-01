@@ -218,15 +218,23 @@ class Settings:
     nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
     nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
     nav_search_turn_deg: float | None = 30.0   # 마커를 1.5초 못 보면 제자리에서 이 각도로 돌며 찾기 (마지막으로 본 쪽으로). None = 끔
-    nav_search_s: float = 40.0          # 한 번 둘러보기(제자리 회전) 시간 (M0: 약 9°/s → 40초 ≈ 한 바퀴)
+    nav_search_s: float = 47.0          # 한 번 둘러보기(제자리 회전) 시간 = 한 바퀴. 실측 2026-12-01 A: move(0, ±30) 한 바퀴 47초 (≈ 7.7°/s)
     nav_explore_walk_s: float = 15.0    # 둘러봐도 없으면 앞으로 걷는 최대 시간 (보폭 40 ≈ 6cm/s → 약 90cm). 막히면 그 전에 뒤로·돌기. 0이면 걷지 않음
                                         # 2026-12-01: 8초는 3분에 1.5m밖에 못 감 → 15초
-    nav_explore_avoid_s: float = 10.0   # 걷다가 앞 25cm 장애물이면 제자리 회전 시간 (≈ 90°) 후 다시 걷기
+    nav_explore_avoid_s: float = 12.0   # 막혔을 때 제자리 회전 시간 (7.7°/s × 12초 ≈ 90°) 후 다시 걷기 / 비켜 가기
     nav_explore_s: float = 180.0        # 찾기 전체 시간 제한 (3분). 못 찾으면 멈춤
     # 막혔을 때 (2026-12-01 실기기: 벽에 붙어 제자리 회전하다 부딪힘, 마커로 가다 막히면 40초 넘게 제자리)
     nav_back_s: float = 2.0             # 앞 25cm 장애물이면 먼저 뒤로 걷기 (보폭 40 ≈ 12cm). 뒤에는 센서 없음
-    nav_detour_s: float = 4.0           # 마커로 가다 막히면: 뒤로 → 약 90° 돌기 → 이만큼 앞으로 (≈ 24cm) → 다시 마커 쪽
+    nav_detour_s: float = 8.0           # 마커로 가다 막히면: 뒤로 → 약 90° 돌기 → 이만큼 옆으로 걷기 (≈ 48cm) → 다시 마커 쪽
+                                        # 실기기 2026-12-01: 4초(24cm)는 상자 뒤 마커가 계속 가려짐 → 8초
+    nav_post_detour_scan_s: float = 18.0  # 비켜 간 뒤 마커 쪽으로 이만큼(≈ 140°)만 둘러보고 없으면 같은 쪽으로 한 번 더 비켜 가기
     nav_clear_cm: float | None = 30.0   # 둘러보기(제자리 회전) 전 앞이 이보다 가까우면 먼저 뒤로
+    nav_block_cm: float | None = 48.0   # 다가가다 마커를 놓쳤을 때 앞이 이보다 가까우면 물체가 가린 것 → 둘러보지 않고 비켜 가기
+                                        # 실기기 2026-12-01: 47.2cm에서 가려졌는데 40이라 놓침 → 48 (초음파는 50 이상 = 아무것도 없음)
+    nav_blind_s: float = 12.0           # 거의 정면의 마커를 놓치면(50cm 밖 물체가 가림) 둘러보기 전에 그 방향으로 더 걷기 (≈ 70cm).
+                                        # 물체가 30cm 안이면 비켜 가기. 실기기 2026-12-01: 바로 둘러보기로 110초 손해
+    nav_avoid_cm: float | None = 30.0   # 앞으로 걷다 초음파가 이 안을 2번 연속이면 Pi가 먼저 비켜 가기 (ESP32 25cm 정지 전에).
+                                        # 50cm 밖 물체도 다가가다 30cm가 되면 비켜 간다 (A 요청 2026-12-01). None이면 ESP32 정지만
     nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
 
