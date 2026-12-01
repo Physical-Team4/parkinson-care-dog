@@ -6,20 +6,46 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from pi.app.adapters.base import PowerMonitor, RemoteError, RemoteStore
 from pi.app.services.medication_sync import MedicationSync
 from pi.app.services.sync import SyncService
 from pi.app.views import serial_messages as sm
-from pi.app.views.api_schemas import AlertReport, RobotStatus
+from pi.app.views.api_schemas import AlertReport, GaitSession, RobotStatus
 
 log = logging.getLogger(__name__)
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _num(v: Any) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _count(v: Any) -> int:
+    return int(v) if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def gait_session_from_msg(msg: dict[str, Any], received_at: datetime) -> GaitSession | None:
+    """ESP32 gait_end → GaitSession (담당: C, docs/serial-protocol.md F3).
+    started_ms·ended_ms는 ESP32 ticks라 벽시계가 아니다 → 끝 = 받은 시각, 시작 = 끝 − 길이."""
+    started, ended = _num(msg.get("started_ms")), _num(msg.get("ended_ms"))
+    if started is None or ended is None or ended < started:
+        return None
+    avg = _num(msg.get("avg_bpm"))
+    target = msg.get("target_bpm")
+    return GaitSession(
+        started_at=received_at - timedelta(milliseconds=ended - started),
+        ended_at=received_at,
+        avg_bpm=avg,
+        target_bpm=target if isinstance(target, int) and not isinstance(target, bool) else None,
+        stop_count=_count(msg.get("stop_count")),
+        restart_count=_count(msg.get("restart_count")),
+    )
 
 
 class RobotController:
@@ -57,8 +83,11 @@ class RobotController:
         elif t in (sm.MED_DUE, sm.MED_OK, sm.MED_MISSED):
             self.medication.handle(msg)       # medication_logs + 미확인 알람
         elif t == sm.GAIT_END:
-            # TODO(C): GaitSession Op으로 변환해 sync.submit
-            log.info("esp32 %s: %s", t, msg)
+            session = gait_session_from_msg(msg, self.clock())
+            if session is None:
+                log.warning("bad gait_end: %s", msg)
+            else:
+                self.sync.submit(session.to_op())   # gait_sessions (대기열: 끊겨도 나중에 보냄)
         elif t == sm.ACK:
             pass  # TODO(B): 명령별 ack 대기 처리
         else:

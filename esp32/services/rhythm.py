@@ -1,14 +1,20 @@
-# F3 리듬 큐잉 보행 (담당: C): 박자 타이머 + 레이저 깜빡임 + MP3 박자음 + ToF 대기.
+# F3 리듬 큐잉 보행 (담당: C): 박자 타이머 + 레이저 깜빡임 + MP3 박자음 + 뒤 ToF로 사람 기다리기.
+# 동작 (docs/serial-protocol.md "F3 리듬 큐잉"):
+#   walk → (ToF 있으면) paused로 사람 기다림 → 보이면 walking → 놓치면 paused (stop_count)
+#   → 다시 보이면 walking (restart_count) → 오래 놓치거나 stop이면 끝 → gait_end 1번
+#   박자음·레이저는 paused에서도 계속 (사람이 박자를 듣고 따라오게)
 import utime
 
 import config
+from controllers.serial_cmd import log, send
 
 
 class Rhythm:
-    def __init__(self, laser, gait, mp3):
+    def __init__(self, laser, gait, mp3, tof=None):
         self.laser = laser
         self.gait = gait
         self.mp3 = mp3
+        self.tof = tof                # drivers/vl53l1x.py. None·비활성이면 기다리지 않고 바로 걷는다
         self.mode = "idle"            # idle / walking / paused
         self.bpm = config.BPM_DEFAULT
         self.follow_limit_cm = config.FOLLOW_LIMIT_CM_DEFAULT
@@ -17,33 +23,91 @@ class Rhythm:
         self._next_beat = None
         self._laser_off_at = None
         self._forced_laser = None
+        # 세션 (gait_end)
+        self.stop_count = 0
+        self.restart_count = 0
+        self._started_ms = None
+        self._target_bpm = None
+        self._bpm_since = None        # 지금 박자가 시작된 시각 (시간 가중 평균)
+        self._bpm_ms_sum = 0          # Σ 박자 × 그 박자로 지낸 ms
+        self._found_once = False      # 처음 사람을 찾아 출발한 것은 restart로 세지 않음
+        self._lost_since = None
+        self._found_since = None
 
     def _beat_ms(self):
         return 60000 // self.bpm
 
-    def start(self, bpm):
-        ok, err = self.set_bpm(bpm)
+    def _following(self):
+        return self.tof is not None and self.tof.enabled
+
+    def start(self, bpm, now=None):
+        if self.mode != "idle":       # 이미 보행 중: 세션을 새로 열지 않고 박자만
+            return self.set_bpm(bpm, now)
+        ok, err = self.set_bpm(bpm, now)
         if not ok:
             return ok, err
-        self.mode = "walking"
+        now = utime.ticks_ms() if now is None else now
         self.beat_count = 0
-        self._next_beat = utime.ticks_ms()
+        self._next_beat = now
+        self.stop_count = self.restart_count = 0
+        self._started_ms = now
+        self._target_bpm = bpm
+        self._bpm_since = now
+        self._bpm_ms_sum = 0
+        self._lost_since = self._found_since = None
         self.gait.set_tempo(self._beat_ms())
-        self.gait.walk(config.GAIT_SPEED)
+        if self._following():
+            self.mode = "paused"      # 뒤에 사람이 보일 때까지 제자리 (박자음은 시작)
+            self._found_once = False
+            log("rhythm start " + str(bpm) + " bpm, waiting for person")
+        else:
+            self.mode = "walking"
+            self._found_once = True
+            self.gait.walk(config.GAIT_SPEED)
+            log("rhythm start " + str(bpm) + " bpm, no tof")
         return True, None
 
-    def stop(self):
+    def stop(self, now=None, reason="stop"):
+        was_active = self.mode != "idle"
         self.mode = "idle"
         self._next_beat = None
+        self.follow_distance_cm = None
         self.laser.off()
         self.gait.stop()
         self.mp3.pause()
+        if was_active and self._found_once:
+            self._send_gait_end(utime.ticks_ms() if now is None else now, reason)
+        elif was_active:
+            log("rhythm end " + reason + " before the person came - no gait_end")
 
-    def set_bpm(self, bpm):
+    def _add_bpm_time(self, now):
+        if self._bpm_since is not None:
+            self._bpm_ms_sum += self.bpm * utime.ticks_diff(now, self._bpm_since)
+            self._bpm_since = now
+
+    def _send_gait_end(self, now, reason):
+        self._add_bpm_time(now)
+        dur = utime.ticks_diff(now, self._started_ms)
+        avg = round(self._bpm_ms_sum / dur, 1) if dur > 0 else float(self.bpm)
+        send({
+            "t": "gait_end",
+            "started_ms": self._started_ms,
+            "ended_ms": now,
+            "avg_bpm": avg,
+            "target_bpm": self._target_bpm,
+            "stop_count": self.stop_count,
+            "restart_count": self.restart_count,
+        })
+        log("rhythm end " + reason + " stops " + str(self.stop_count) + " restarts " + str(self.restart_count))
+        self._started_ms = self._bpm_since = None
+
+    def set_bpm(self, bpm, now=None):
         if bpm is None or not (config.BPM_MIN <= bpm <= config.BPM_MAX):
             return False, "bpm range"
+        if self.mode != "idle":
+            self._add_bpm_time(utime.ticks_ms() if now is None else now)
         self.bpm = bpm
-        if self.mode == "walking":
+        if self.mode != "idle":
             self.gait.set_tempo(self._beat_ms())
         return True, None
 
@@ -57,15 +121,51 @@ class Rhythm:
         if msg.get("follow_limit_cm") is not None:
             self.follow_limit_cm = msg["follow_limit_cm"]
 
+    def _follow(self, now):
+        """뒤 사람 거리로 walking ↔ paused. 오래 놓치면 끝."""
+        if not self._following():
+            return
+        self.tof.update(now)
+        d = self.tof.distance_cm()
+        self.follow_distance_cm = d
+        if d is not None and d <= self.follow_limit_cm:
+            self._lost_since = None
+            if self.mode == "paused":
+                if self._found_since is None:
+                    self._found_since = now
+                elif utime.ticks_diff(now, self._found_since) >= config.FOLLOW_FOUND_CONFIRM_MS:
+                    self._found_since = None
+                    self.mode = "walking"
+                    if self._found_once:
+                        self.restart_count += 1
+                    self._found_once = True
+                    self.gait.walk(config.GAIT_SPEED)
+                    log("person found " + str(d) + " cm - walk")
+            return
+        self._found_since = None
+        if self._lost_since is None:
+            self._lost_since = now
+        lost_ms = utime.ticks_diff(now, self._lost_since)
+        if lost_ms >= config.FOLLOW_LOST_END_MS:
+            log("person lost too long - end")
+            self.stop(now, "lost")
+        elif self.mode == "walking" and lost_ms >= config.FOLLOW_LOST_CONFIRM_MS:
+            self.mode = "paused"
+            self.stop_count += 1
+            self.gait.stop()
+            log("person lost - waiting")
+
     def tick(self, now):
         self.gait.tick(now)
         if self._laser_off_at is not None and utime.ticks_diff(now, self._laser_off_at) >= 0:
             if self._forced_laser is None:
                 self.laser.off()
             self._laser_off_at = None
-        if self.mode != "walking" or self._next_beat is None:
+        if self.mode == "idle":
             return
-        # TODO(C): ToF 거리 > follow_limit_cm 이면 mode="paused", 가까워지면 재개 (stop/restart 횟수 집계)
+        self._follow(now)
+        if self.mode == "idle" or self._next_beat is None:
+            return
         if utime.ticks_diff(now, self._next_beat) >= 0:
             if self._forced_laser is None:
                 self.laser.on()
