@@ -184,6 +184,21 @@ class Microphone(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Recognition:
+    """음성 인식 결과 한 발화. words는 (단어, 신뢰도 0~1). 음성은 담지 않는다."""
+    text: str
+    words: tuple[tuple[str, float], ...] = ()
+
+
+class SpeechRecognizer(Protocol):
+    """16kHz 모노 발화 → 텍스트 (adapters/sense_voice.py, mock.py). 발화마다 새로 인식한다."""
+
+    def recognize(self, audio: np.ndarray) -> Recognition:
+        """audio: float32 -1~1, 16kHz. 보관하지 않는다."""
+        ...
+
+
 class SpeechProbModel(Protocol):
     """16kHz 모노 window샘플 → 말소리 확률 0~1 (adapters/silero_vad.py, mock.py).
 
