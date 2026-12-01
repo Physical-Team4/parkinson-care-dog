@@ -109,6 +109,11 @@ class Settings:
     # (.env SENSE_VOICE_MODEL_DIR, 상대 경로면 model_dir 기준)
     sense_voice_model_dir: Path | None = None
     vad_state_reset: bool = True            # 발화 끝·조용한 동안 모델 state 초기화 (services/voice/vad.py 설명)
+    # 음성 명령 인식 위치 (adapters/remote_stt.py create_recognizer). local = Pi SenseVoice (기본),
+    # remote = PC STT 서버 (pc/stt_server/README.md). remote 실패 시 명령 미실행, Pi 모델로 바꾸지 않음
+    stt_backend: str = "local"
+    stt_server_url: str | None = None      # remote 서버 주소 (.env STT_SERVER_URL, 예: ws://192.168.0.10:6006)
+    stt_timeout_s: float = 2.0             # remote 연결·응답 각각의 최대 대기
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
@@ -325,6 +330,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vad_max_utterance_s=_float(env.get("VAD_MAX_UTTERANCE_S"), 6.0),
         vad_state_reset=_bool(env.get("VAD_STATE_RESET"), default=True),
         sense_voice_model_dir=sense_voice_model_dir,
+        stt_backend=(env.get("STT_BACKEND") or "local").strip().lower(),
+        stt_server_url=(env.get("STT_SERVER_URL") or "").strip() or None,
+        stt_timeout_s=_float(env.get("STT_TIMEOUT_S"), 2.0),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
         f4_guide_track_start=_opt_int(env.get("F4_GUIDE_TRACK_START")),
