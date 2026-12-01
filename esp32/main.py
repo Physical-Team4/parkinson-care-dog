@@ -10,6 +10,7 @@ from drivers.eyes import Eyes
 from drivers.laser import Laser
 from drivers.mp3 import Mp3
 from drivers.sonar import Sonar
+from drivers.vl53l1x import VL53L1X
 from services.gait import Gait
 from services.rhythm import Rhythm
 from services.medication import Medication
@@ -24,7 +25,7 @@ def main():
     hb = Heartbeat(config.PI_TIMEOUT_MS)
     mp3 = Mp3()
     gait = Gait()
-    rhythm = Rhythm(laser, gait, mp3)
+    rhythm = Rhythm(laser, gait, mp3, VL53L1X())
     eyes = Eyes()
     buzzer = Buzzer()
     medication = Medication(mp3, eyes, buzzer)
