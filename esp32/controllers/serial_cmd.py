@@ -9,14 +9,17 @@ import config
 from services import sounds
 
 MAX_LINE = 256
+# WonderCode는 업로드할 때 백슬래시 이스케이프를 진짜 글자로 바꿔 버린다 → 이 파일에는 백슬래시를 쓰지 않는다 (2026-12-01 C)
+NL = chr(10)                  # 줄바꿈 문자
+NL_B = bytes([10])            # 줄바꿈 바이트
 
 
 def log(text):
-    sys.stdout.write("# " + str(text) + "\n")
+    sys.stdout.write("# " + str(text) + NL)
 
 
 def send(msg):
-    sys.stdout.write(ujson.dumps(msg) + "\n")
+    sys.stdout.write(ujson.dumps(msg) + NL)
 
 
 class SerialCommands:
@@ -52,7 +55,7 @@ class SerialCommands:
                 continue
             if not ch:
                 break
-            if ch == b"\n":
+            if ch == NL_B:
                 raw, self._buf = self._buf, b""
                 try:
                     line = raw.decode()
