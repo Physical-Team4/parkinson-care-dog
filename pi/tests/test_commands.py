@@ -10,9 +10,10 @@ import numpy as np
 import pytest
 
 from pi.app.adapters import mock
+from pi.app.adapters.base import Recognition
 from pi.app.adapters.sense_voice import SenseVoiceRecognizer, normalize
 from pi.app.config import load_settings
-from pi.app.services.voice.commands import COMMANDS, CommandRecognizer
+from pi.app.services.voice.commands import COMMANDS, CommandRecognizer, command_key, match_command
 from pi.app.services.voice.vad import Utterance
 from pi.scripts import vad_check
 
@@ -24,26 +25,46 @@ def utt(t=1.0, seconds=0.5):
 
 
 def test_documented_commands():
-    assert set(COMMANDS) == {"출발", "걷자", "멈춰", "도와줘", "잘게"}
+    assert COMMANDS == {"출발": "walk", "걷자": "walk", "멈춰": "stop", "멈춰 주세요": "stop",
+                        "도와줘": "sos", "잘게": "sleep"}
 
 
 @pytest.mark.parametrize("text,command", [("출발", "walk"), ("걷자", "walk"), ("멈춰", "stop"),
-                                          ("도와줘", "sos"), ("잘게", "sleep")])
+                                          ("멈춰 주세요", "stop"), ("도와줘", "sos"), ("잘게", "sleep")])
 def test_command_mapping(text, command):
     r = CommandRecognizer(mock.MockRecognizer([text], conf=0.7)).handle(utt(2.0))
     assert r.event.command == command and r.event.word == text
     assert r.event.conf == pytest.approx(0.7) and r.event.start_s == 2.0
 
 
-@pytest.mark.parametrize("text", ["", "안녕 세요", "오늘 날씨 좋네", "하나 둘 셋넷 다섯", "찰게", "출발해"])
+@pytest.mark.parametrize("text", ["멈춰주세요", "멈춰 주 세요", " 멈춰  주세요 "])
+def test_spacing_differences_are_the_same_command(text):
+    r = CommandRecognizer(mock.MockRecognizer([text])).handle(utt())
+    assert r.event.command == "stop" and r.event.word == "멈춰 주세요"     # 이벤트 단어는 등록된 형태
+
+
+@pytest.mark.parametrize("text", [
+    "", "안녕 세요", "오늘 날씨 좋네", "하나 둘 셋넷 다섯", "출발해",
+    "찰게", "살게", "엄춰", "톱",                                       # STT 오인식 결과는 별칭으로 받지 않음
+    "멈추지 마", "출발하지 마", "출발 하지 마", "멈춰 주세요 제발",        # 명령어를 포함하거나 비슷한 말
+    "멈춰 멈춰", "어 멈춰", "어 멈춰 출발", "멈춰 줘", "こった"])         # 발화 전체가 같아야 함
 def test_not_a_command(text):
     r = CommandRecognizer(mock.MockRecognizer([text])).handle(utt())
     assert r.event is None and r.text == text and not r.ignored
 
 
-def test_first_command_in_utterance_wins():
-    r = CommandRecognizer(mock.MockRecognizer(["어 멈춰 출발"])).handle(utt())
-    assert r.event.command == "stop"
+def test_match_command_and_key():
+    assert command_key("멈춰 주세요!") == "멈춰주세요" and command_key(" . ") == ""
+    assert match_command("멈춰주세요") == "멈춰 주세요" and match_command("출발") == "출발"
+    assert match_command("") is None and match_command("  ") is None and match_command("출발 출발") is None
+
+
+def test_conf_is_lowest_word_confidence_or_zero():
+    class TwoWords:
+        def recognize(self, audio):
+            return Recognition(text="멈춰 주세요", words=(("멈춰", 0.9), ("주세요", 0.4)))
+    assert CommandRecognizer(TwoWords()).handle(utt()).event.conf == pytest.approx(0.4)
+    assert CommandRecognizer(SenseVoiceRecognizer("unused", recognizer=FakeSherpa("멈춰."))).handle(utt()).event.conf == 0.0
 
 
 def test_guard_ignores_without_recognizing():

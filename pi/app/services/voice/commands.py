@@ -1,14 +1,17 @@
 """음성 명령 분류 (담당 B, 음성 Phase 5). VAD 발화(Utterance) → 음성 인식 → 명령 이벤트.
 
-- 명령어는 docs/features.md에 있는 것만: "출발"·"걷자" → walk, "멈춰" → stop, "도와줘" → sos, "잘게" → sleep.
-- 인식은 SenseVoiceSmall(adapters/sense_voice.py, 문장부호 정리 후 텍스트). 인식 단어가 명령어와 **정확히 같을 때만** 명령.
-  빈 결과·다른 말은 명령 아님. 한 발화에 명령어가 여러 개면 첫 번째를 쓴다.
+- 명령어는 docs/features.md에 있는 것만: "출발"·"걷자" → walk, "멈춰"·"멈춰 주세요" → stop, "도와줘" → sos, "잘게" → sleep.
+- 인식은 SenseVoiceSmall(adapters/sense_voice.py, 문장부호 정리 후 텍스트).
+  **발화 전체**에서 공백·문장부호를 뺀 글자가 명령어(공백 뺀 형태)와 정확히 같을 때만 명령 ("멈춰주세요" = "멈춰 주세요").
+  명령어가 들어 있어도 다른 말이 붙으면 명령 아님 ("출발 하지 마", "멈춰 멈춰", "어 멈춰"). 빈 결과·다른 말도 명령 아님.
+  비슷한 말("찰게" 등 STT 오인식 결과)은 별칭으로 받지 않는다 (docs/decisions.md D-017).
 - 결과는 로그·이벤트로만 낸다. 로봇 동작(walk·stop·알람·취침)과 연결하지 않는다 (Phase 7, D-014·D-015).
 - 안내 음성 재생 중(guard()가 True, 예: F4 안내 `F4GuideSession.mic_guard_active`)에 들어온 발화는 인식하지 않고 버린다.
 """
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -17,7 +20,24 @@ from pi.app.services.voice.vad import Utterance
 
 log = logging.getLogger(__name__)
 
-COMMANDS: dict[str, str] = {"출발": "walk", "걷자": "walk", "멈춰": "stop", "도와줘": "sos", "잘게": "sleep"}
+COMMANDS: dict[str, str] = {"출발": "walk", "걷자": "walk", "멈춰": "stop", "멈춰 주세요": "stop",
+                            "도와줘": "sos", "잘게": "sleep"}
+
+_NOT_LETTER = re.compile(r"[\W_]+")   # 공백·문장부호 (한글·영숫자·가나 등 글자는 남김)
+
+
+def command_key(text: str) -> str:
+    """비교용: 공백·문장부호를 모두 뺀 글자."""
+    return _NOT_LETTER.sub("", text)
+
+
+_BY_KEY: dict[str, str] = {command_key(w): w for w in COMMANDS}
+
+
+def match_command(text: str) -> str | None:
+    """발화 전체가 명령어와 정확히 같으면 그 명령어(COMMANDS의 키), 아니면 None."""
+    key = command_key(text)
+    return _BY_KEY.get(key) if key else None
 
 
 @dataclass(frozen=True)
@@ -48,11 +68,12 @@ class CommandRecognizer:
             log.debug("안내 재생 중 발화 무시 %.2f–%.2fs", utt.start_s, utt.end_s)
             return CommandResult(None, "", ignored=True)
         rec = self.recognizer.recognize(utt.audio)
-        for word, conf in rec.words or tuple((w, 0.0) for w in rec.text.split()):
-            cmd = COMMANDS.get(word)
-            if cmd is not None:
-                ev = CommandEvent(cmd, word, utt.start_s, utt.end_s, conf)
-                log.info("음성 명령 %s (%s, conf %.2f) %.2f–%.2fs", cmd, word, conf, utt.start_s, utt.end_s)
-                return CommandResult(ev, rec.text)
+        word = match_command(rec.text)
+        if word is not None:
+            cmd = COMMANDS[word]
+            conf = min((c for _, c in rec.words), default=0.0)
+            ev = CommandEvent(cmd, word, utt.start_s, utt.end_s, conf)
+            log.info("음성 명령 %s (%s, conf %.2f) %.2f–%.2fs", cmd, word, conf, utt.start_s, utt.end_s)
+            return CommandResult(ev, rec.text)
         log.info("명령 아님: %r %.2f–%.2fs", rec.text, utt.start_s, utt.end_s)
         return CommandResult(None, rec.text)
