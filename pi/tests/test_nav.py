@@ -388,3 +388,26 @@ def test_pi_avoids_at_30cm_before_esp32_stop():
     b.on_ack(20.0, 2.1)
     b.on_ack(20.0, 2.3)
     assert b.step([], 2.4).info.get("search") == "scan"                    # 제자리 회전 중엔 안 함
+
+
+def test_still_hidden_after_detour_detours_again_same_side():
+    """비켜 간 뒤 마커 쪽으로 18초 둘러봐도 없으면 (아직 물체 뒤) 같은 쪽으로 한 번 더 비켜 간다. 최대 2번."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=12, detour_s=8, search_turn_deg=30, search_s=47,
+                              explore_walk_s=15, block_cm=48, post_detour_scan_s=18, detour_tries=2)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.5, side=80)], 0.0)
+    a.on_ack(35.0, 0.1)                                         # 가까운 상자가 가림 → 바로 비켜 가기
+    assert a.step([], 2.0).info.get("maneuver") == "back"
+    avoid = a.step([], 4.5).angle
+    assert a.step([], 17.0).info.get("maneuver") == "detour"
+    s = a.step([], 25.5)                                        # 비켜 간 뒤 마커 쪽(반대)으로 둘러보기
+    assert s.info.get("search") == "scan" and s.angle == -avoid
+    s = a.step([], 25.5 + 18.5)                                 # 18초 지나도 없음 → 같은 쪽으로 다시
+    assert s.info.get("maneuver") == "avoid" and s.angle == avoid
+    assert a.step([], 44.0 + 12.5).info.get("maneuver") == "detour"
+    s = a.step([], 44.0 + 12.5 + 8.5)
+    assert s.info.get("search") == "scan" and s.angle == -avoid
+    s = a.step([], 65.0 + 18.5)                                 # 두 번 비켜 갔으면 일반 찾기 (한 바퀴 계속)
+    assert s.info.get("search") == "scan"
+    assert a.step([mk(cx=0.5, side=90)], 90.0).stride > 0      # 찾으면 다가가기
