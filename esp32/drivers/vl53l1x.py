@@ -3,7 +3,7 @@
 # - 보드의 포트 번호와 코드의 버스 번호가 다를 수 있어 TOF_I2C_BUS를 먼저, 없으면 다른 버스를 scan()으로 찾는다.
 # - 블로킹 금지: update(now)는 새 측정이 있을 때만 읽는다 (센서가 연속 측정).
 # - distance_cm(): 최근 TOF_MEDIAN_N개 중 절반 넘게 유효하면 중앙값(cm), 아니면 None.
-# TODO(C): 포트 1 핀 순서·VCC 전압 확인 후 config.TOF_ENABLED = True (docs/todo.md).
+# 센서를 못 찾으면 꺼진 채로 동작 (리듬 큐잉은 기다리지 않고 바로 걷는다).
 import utime
 
 import config

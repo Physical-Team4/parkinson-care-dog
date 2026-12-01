@@ -22,7 +22,7 @@ EYES_I2C_BUS = 1
 # ── 포트 1: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
 TOF_I2C_BUS = 1             # 먼저 찾을 버스. 실기기 scan()에서 버스 1에 0x29 (C, Tof_test.py). 없으면 다른 버스도 찾음
 TOF_ADDR = 0x29
-TOF_ENABLED = False         # TODO(C): 핀 순서·VCC 전압 확인 후 True. False면 사람을 기다리지 않고 바로 걷는다
+TOF_ENABLED = True          # 켬 (2026-12-01 C): Tof_test.py로 거리 읽기 확인. False면 사람을 기다리지 않고 바로 걷는다
 TOF_READ_MS = 50            # 새 측정 확인 간격
 TOF_STALE_MS = 500          # 이 시간 새 측정이 없으면 값 버림 (센서 멈춤)
 TOF_MEDIAN_N = 5            # 최근 몇 개의 중앙값을 쓸지
