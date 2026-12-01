@@ -33,9 +33,12 @@ def free_port() -> int:
 class FakeServer:
     """[int32 sr][int32 bytes][float32...] 받고 JSON {"text": ...} 보냄 (C++ 서버와 같은 형식)."""
 
-    def __init__(self, port: int, text: str = "멈춰.", reply: bool = True) -> None:
+    def __init__(self, port: int, text: str = "멈춰.", reply: bool = True, delay_s: float = 0.0) -> None:
+        import time
+
         from websockets.sync.server import serve
         self.text, self.reply, self.received = text, reply, []
+        self.replies = []   # 보낼 텍스트를 차례로 바꿀 때 (비면 self.text)
 
         def handler(ws):
             buf = b""
@@ -48,7 +51,13 @@ class FakeServer:
                     self.received.append((sr, np.frombuffer(buf[8:], "<f4").copy()))
                     buf = b""
                     if self.reply:
-                        ws.send(json.dumps({"lang": "<|ko|>", "text": self.text}))
+                        if delay_s:
+                            time.sleep(delay_s)
+                        text = self.replies.pop(0) if self.replies else self.text
+                        try:
+                            ws.send(json.dumps({"lang": "<|ko|>", "text": text}))
+                        except Exception:   # 클라이언트가 이미 끊음
+                            return
 
         self.srv = serve(handler, "127.0.0.1", port, max_size=None)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -125,6 +134,22 @@ def test_no_reply_times_out(port):
         r = RemoteSpeechRecognizer(f"ws://127.0.0.1:{port}", timeout_s=0.3)
         assert r.recognize(np.zeros(SR, np.float32)).text == ""
         assert r.stats.failures == 1 and "Timeout" in r.stats.last_error
+    finally:
+        srv.stop()
+
+
+def test_late_reply_is_not_used(port):
+    """타임아웃 뒤 늦게 온 결과는 버린다: 그 발화는 명령 미실행, 다음 발화가 늦은 결과를 받지 않는다."""
+    srv = FakeServer(port, delay_s=0.5)
+    srv.replies = ["멈춰", "출발"]   # 첫 발화(늦게 옴) = 멈춰, 둘째 발화 = 출발
+    try:
+        r = RemoteSpeechRecognizer(f"ws://127.0.0.1:{port}", timeout_s=0.2)
+        res = CommandRecognizer(r).handle(utt())
+        assert res.event is None and r.stats.failures == 1
+        r.timeout_s = 2.0
+        res = CommandRecognizer(r).handle(utt())
+        assert res.event is not None and res.event.command == "walk"   # 늦게 온 "멈춰"가 아님
+        assert r.stats.connects == 2
     finally:
         srv.stop()
 
