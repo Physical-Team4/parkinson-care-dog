@@ -285,6 +285,8 @@ EOF
   장비마다 다르므로 각자 `.env`에만 둔다 (D-014 제안). 공통 기본값은 1(증폭 없음)이고, 최종 시연 장비(A)는 비우거나 1로 둔다.
   B는 교체받은 AB13X도 수음이 개선되지 않아 기존 AB13X를 개발용으로 쓰고, 개인 `.env`에만 `MIC_GAIN=5`를 임시로 둔다 (ALSA 100%).
   추가 마이크 구매·실험은 하지 않는다 ([검증 기록](validation/2026-11-30-mic-replacement-validation.md), 2026-11-30).
+  2026-12-01 같은 발화 비교에서 gain 1 → 5로 VAD 검출이 19/25 → 22/25로 늘어 B 장비는 `MIC_GAIN=5`를 유지한다
+  (VAD 0.4 / 0.3 / 150ms. Phase 4 비교와 결과가 다른 점과 조건 차이는 [증폭 비교 기록](validation/2026-12-01-voice-vad-gain-validation.md)).
 
 확인 스크립트 (음성 저장 없음, `pi.main`·Supabase·시리얼 안 씀):
 ```bash
@@ -292,6 +294,20 @@ python -m pi.scripts.voice_check --list                     # 입력 장치 목�
 python -m pi.scripts.voice_check --device AB13X --gain 5    # 20초 동안 원본/증폭 후 dBFS, 클리핑 비율, 버퍼 초과·overflow
 ```
 `--device`·`--gain`은 그 실행에만 쓰고 `.env`는 바꾸지 않는다. 끝나면 변환 비율(기대 1/3 = 48k→16k), 클리핑, 누락 샘플 요약을 출력한다.
+
+**내 장비에 맞는 증폭·VAD 값 정하기** (공통 기본값은 바꾸지 않고, 각자 `.env`에만 둔다. D-014 제안)
+| 설정 | 공통 기본값 (코드) | B 장비 (AB13X, 5cm, 2026-12-01) |
+|---|---|---|
+| `MIC_GAIN` | 1 (증폭 없음) | 5 |
+| `VAD_THRESHOLD` / `VAD_NEG_THRESHOLD` / `VAD_MIN_SPEECH_MS` | 0.5 / 0.35 / 250 | 0.4 / 0.3 / 150 |
+| `VAD_STATE_RESET` | true | true (그대로) |
+
+1. 먼저 ALSA 입력 볼륨을 정한다 (위 2-7). 증폭은 볼륨으로 부족할 때만.
+2. `voice_check --device <장치> --gain N`으로 평소보다 크게 말해도 **증폭 후 클리핑이 0%(또는 거의 0)**인 N을 찾는다.
+3. `vad_check --device <장치> --gain N --asr`로 명령어 몇 개와 비명령 문장·손뼉을 말해 보고, 명령어는 검출되고 비명령은 명령으로 나오지 않는지 본다.
+   잘 안 잡히면 `--threshold`·`--neg-threshold`·`--min-speech-ms`를 그 실행에만 바꿔 본다.
+4. 정한 값을 자기 `.env`에 쓰고, 옵션 없이 `vad_check`를 실행해 첫 줄의 `gain`과 `VAD · 시작 / 끝 · 최소 발화` 값이 `.env`와 같은지 확인한다.
+- 정상 마이크(A 장비)는 증폭 없이(1) 충분할 수 있다. B 값은 B 장비 기준이라 그대로 복사하지 않는다.
 
 ## 3. Supabase (D가 1회)
 1. Supabase에서 프로젝트 생성 (리전: 서울 `ap-northeast-2` 권장).
