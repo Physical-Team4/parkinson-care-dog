@@ -88,13 +88,13 @@ export class SupabaseStore {
 
   // ── 설정 (settings 단일 행, 컬럼 단위 권한: target_bpm·target_db·follow_limit_cm) ──
   async getSettings(){
-    return this._q(this.sb.from("settings").select("target_bpm,target_db,follow_limit_cm,updated_at").eq("id", 1).single());
+    return this._q(this.sb.from("settings").select("target_bpm,target_db,follow_limit_cm,watch_after_arrival,updated_at").eq("id", 1).single());
   }
   /** expectedUpdatedAt: 화면이 불러온 updated_at. 그사이 다른 보호자가 저장했으면 덮어쓰지 않고 PD_CONFLICT (다중 사용자) */
   async updateSettings(patch, expectedUpdatedAt){
     let qb = this.sb.from("settings").update(patch).eq("id", 1);
     if (expectedUpdatedAt !== undefined) qb = expectedUpdatedAt === null ? qb.is("updated_at", null) : qb.eq("updated_at", expectedUpdatedAt);
-    return conflictIfEmpty(await this._q(qb.select("target_bpm,target_db,follow_limit_cm,updated_at")));
+    return conflictIfEmpty(await this._q(qb.select("target_bpm,target_db,follow_limit_cm,watch_after_arrival,updated_at")));
   }
 
   // ── 복약 일정 (medication_schedule: time_of_day·name·enabled, 1~8개는 DB가 막음) ──

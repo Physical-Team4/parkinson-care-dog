@@ -60,7 +60,8 @@ def build(settings: Settings):
     guard = PowerGuard(power, esp32, sync, host, policy, ctrl.next_id)
     # 대시보드 명령 (robot_commands): 이동(M6)·리듬 보행. 명령 주고받기 스레드 하나를 같이 쓴다 (A)
     commands = CommandWorker(remote, settings.nav_poll_s, kinds=[])
-    nav = build_nav(settings, remote, sync.submit, esp32.send, ctrl.next_id, worker=commands)   # 끄면 None
+    nav = build_nav(settings, remote, sync.submit, esp32.send, ctrl.next_id, worker=commands,   # 끄면 None
+                    watch_enabled=lambda: settings_sync.watch_after_arrival)
     rhythm = build_rhythm(settings, commands, esp32.send, ctrl.next_id, lambda: settings_sync.target_bpm,
                           nav.cancel if nav is not None else None)
     ctrl.commands, ctrl.nav, ctrl.rhythm = commands, nav, rhythm
@@ -171,7 +172,8 @@ def tick_nav(nav, vision, ctrl, pi_power: PiPowerCache, now: float) -> None:
         return
     robot = robot_view(ctrl, pi_power, vision, now)
     markers = vision.markers_for_nav(now) if vision is not None else []
-    nav.tick(now, robot, markers, vision.fall_alarm_count if vision is not None else 0)
+    nav.tick(now, robot, markers, vision.fall_alarm_count if vision is not None else 0,
+             vision.people_cx(now) if vision is not None else [])
     if vision is not None:
         vision.nav_markers = nav.active
 

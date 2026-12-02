@@ -41,7 +41,7 @@ export class MockStore {
     const week = this.demoData.week || {};
     return {
       nextId: 1, alerts: [],
-      settings: {target_bpm: 96, target_db: week.voiceTarget || 68, follow_limit_cm: 150, updated_at: null},
+      settings: {target_bpm: 96, target_db: week.voiceTarget || 68, follow_limit_cm: 150, watch_after_arrival: true, updated_at: null},
       schedule: (this.demoData.doses || []).map(([t, name], i) => ({id: i + 1, time_of_day: t + ":00", name, enabled: true, updated_at: null})),
       nextScheduleId: (this.demoData.doses || []).length + 1,
     };
@@ -126,6 +126,10 @@ export class MockStore {
     this._conflict(this.state.settings, expectedUpdatedAt);
     const range = {target_bpm: [80, 110], target_db: [50, 90], follow_limit_cm: [50, 300]};
     for (const [k, v] of Object.entries(patch)){
+      if (k === "watch_after_arrival"){                     // 008: 켜고 끄기만
+        if (typeof v !== "boolean") throw dbError("22P02", "invalid boolean");
+        continue;
+      }
       if (!range[k]) throw dbError("42501", "permission denied for column " + k);
       if (!Number.isInteger(v) || v < range[k][0] || v > range[k][1]) throw dbError("23514", "check constraint " + k);
     }

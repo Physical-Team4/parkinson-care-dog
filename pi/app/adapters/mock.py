@@ -61,7 +61,7 @@ class MockRemote:
         self.executed: list[Op] = []
         self.status_rows: list[dict] = []
         self.broadcasts: list[tuple[str, str, dict]] = []
-        self.settings = {"target_bpm": 96, "target_db": 68, "follow_limit_cm": 150,
+        self.settings = {"target_bpm": 96, "target_db": 68, "follow_limit_cm": 150, "watch_after_arrival": True,
                          "medication_times": ["08:00", "12:30", "18:00", "22:00"]}
         self.commands: list[dict] = []
         self.rooms: list[dict] | None = None
