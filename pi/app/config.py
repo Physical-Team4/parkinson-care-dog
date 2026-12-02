@@ -254,6 +254,9 @@ class Settings:
     pose_topic: str = "robot:pose"
     # 비전 루프 (pi/main.py → controllers/vision_controller.py). false면 카메라·Hailo를 열지 않음 (.env VISION_ENABLED)
     vision_enabled: bool = True
+    # 비전 처리 최대 FPS (.env VISION_MAX_FPS, 0이면 제한 없음 = 카메라 속도 약 25). 판정 규칙은 모두 시간 기준이라 FPS와 무관.
+    # 2026-12-02 A: load_test 20분 25 FPS에서 최고 78°C·배터리 시간당 약 95%p → 20으로 낮춤 (전력·발열 감소)
+    vision_max_fps: float = 20.0
     # 자세 Realtime Broadcast (0.4초). Broadcast 메시지 수가 무료 한도를 넘을 수 있어 끌 수 있게 (.env POSE_BROADCAST,
     # docs/todo.md "포즈 Broadcast 메시지 수"). 꺼도 낙상·무움직임 알람은 그대로 감
     pose_broadcast: bool = True
@@ -322,6 +325,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_hflip=_bool(env.get("CAMERA_HFLIP"), default=False),
         camera_vflip=_bool(env.get("CAMERA_VFLIP"), default=False),
         vision_enabled=_bool(env.get("VISION_ENABLED"), default=True),
+        vision_max_fps=_float(env.get("VISION_MAX_FPS"), 20.0),
         pose_broadcast=_bool(env.get("POSE_BROADCAST"), default=True),
         mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
         mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),

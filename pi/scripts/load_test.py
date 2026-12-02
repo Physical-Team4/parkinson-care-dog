@@ -75,12 +75,14 @@ def open_vision(s):
     from pi.app.adapters.camera import PiCamera
     from pi.app.adapters.hailo import HailoPoseEstimator
     from pi.app.adapters.markers import ArucoMarkerDetector
-    from pi.app.controllers.vision_controller import VisionWorker
+    from pi.app.controllers.vision_controller import VisionWorker, frame_interval_s
     if s.pose_hef is None:
         raise RuntimeError("POSE_HEF 미설정 (.env)")
     est = HailoPoseEstimator(s.pose_hef, s.pose_score_threshold, s.pose_iou_threshold, s.pose_max_people)
     cam = PiCamera((s.camera_width, s.camera_height), s.camera_hflip, s.camera_vflip)
-    return VisionWorker(cam, est, ArucoMarkerDetector(s.marker_dict), lambda: True)
+    # 앱과 같은 FPS 제한 (.env VISION_MAX_FPS, 기본 20)
+    return VisionWorker(cam, est, ArucoMarkerDetector(s.marker_dict), lambda: True,
+                        min_interval_s=frame_interval_s(s.vision_max_fps))
 
 
 def open_power(s):

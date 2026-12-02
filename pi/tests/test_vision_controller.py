@@ -110,3 +110,14 @@ def test_main_runs_vision_in_mock_mode(tmp_path):
     assert not vision.worker.alive                                   # 끝날 때 스레드 정리
     poses = [p for topic, ev, p in built["ctrl"].remote.broadcasts if topic == settings.pose_topic]
     assert poses and poses[-1]["state"] == "none"                    # mock 카메라: 사람 없음
+
+
+def test_vision_max_fps_setting(tmp_path, monkeypatch):
+    """VISION_MAX_FPS(기본 20) → 프레임 사이 최소 간격. 0이면 제한 없음 (2026-12-02 A: 발열·배터리)."""
+    from pi.app.controllers.vision_controller import frame_interval_s
+    monkeypatch.delenv("VISION_MAX_FPS", raising=False)
+    assert load_settings(tmp_path / "none.env").vision_max_fps == 20.0
+    assert frame_interval_s(20.0) == 0.05
+    assert frame_interval_s(0) == 0.0 and frame_interval_s(None) == 0.0
+    monkeypatch.setenv("VISION_MAX_FPS", "10")
+    assert frame_interval_s(load_settings(tmp_path / "none.env").vision_max_fps) == 0.1

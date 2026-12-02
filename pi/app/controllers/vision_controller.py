@@ -142,6 +142,11 @@ class VisionController:
         return n
 
 
+def frame_interval_s(max_fps: float | None) -> float:
+    """VISION_MAX_FPS → 프레임 사이 최소 간격(초). 0·None이면 제한 없음."""
+    return 1.0 / max_fps if max_fps and max_fps > 0 else 0.0
+
+
 def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware: bool) -> VisionController | None:
     """설정대로 카메라·포즈 모델을 열어 VisionController를 만든다. 못 쓰면 None (경고만, 앱은 계속)."""
     if not settings.vision_enabled:
@@ -176,7 +181,7 @@ def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware
         log.exception("카메라·포즈 모델을 열지 못함 → 비전 끔 (앱은 계속)")
         return None
     worker = VisionWorker(camera, estimator, markers, lambda: monitor.wants_markers,
-                          min_interval_s=0.1 if mock_hardware else 0.0)
+                          min_interval_s=0.1 if mock_hardware else frame_interval_s(settings.vision_max_fps))
     log.info("비전 켬: %s", "mock" if mock_hardware else settings.pose_hef.name)
     return VisionController(worker, monitor, sync, remote, settings.pose_topic, settings.pose_interval_s,
                             settings.pose_broadcast)
