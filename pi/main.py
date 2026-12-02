@@ -11,6 +11,7 @@ from pi.app.adapters import mock
 from pi.app.config import Settings, load_settings
 from pi.app.controllers.robot_controller import RobotController
 from pi.app.controllers.vision_controller import build_vision
+from pi.app.controllers.voice_controller import build_voice
 from pi.app.models.outbox import Outbox
 from pi.app.services.medication_sync import MedicationSync
 from pi.app.services.power import BatteryPolicy, PowerGuard
@@ -60,11 +61,20 @@ def build(settings: Settings):
 
 def run(settings: Settings, max_seconds: float | None = None) -> None:
     esp32, ctrl, guard, settings_sync, vision = build(settings)
+    voice = build_voice(settings, ctrl.remote)   # VOICE_COMMANDS_ENABLED=false(기본)면 None (B)
     started = last_hb = last_status = last_flush = last_power = last_med = time.monotonic()
     if vision is not None:
         vision.start()
+    if voice is not None:
+        try:
+            voice.start()
+        except Exception as e:  # noqa: BLE001 - 마이크를 못 열어도 앱은 계속
+            log.warning("음성 명령 시작 실패 → 꺼진 채로 계속: %s", e)
+            voice = None
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
+            if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부)
+                send_voice_actions(voice, esp32, ctrl.next_id)
             now = time.monotonic()
             if now - last_power >= settings.power_check_interval_s:
                 last_power = now
@@ -90,11 +100,26 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
                 ctrl.handle_esp32_message(msg)
             if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
                 vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())
-            # TODO(B): 음성 루프 (음성 복약 확인은 ctrl.medication + sm.med_ack)
+            # TODO(B): 음성 복약 확인 (ctrl.medication + sm.med_ack), "도와줘"·"잘게" 연결은 담당자 협의 후
     finally:
+        if voice is not None:
+            voice.stop()
         if vision is not None:
             vision.stop()
         esp32.close()
+
+
+def send_voice_actions(voice, esp32, next_id) -> int:
+    """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보낸다. 보낸 개수."""
+    sent = 0
+    for action in voice.drain():
+        if not esp32.connected:
+            log.warning("음성 '%s' → %s 못 보냄: ESP32 연결 없음", action.word, action.kind)
+            continue
+        esp32.send(action.to_line(next_id()))
+        log.info("음성 '%s' → ESP32 %s%s", action.word, action.kind, f" (bpm {action.bpm})" if action.bpm else "")
+        sent += 1
+    return sent
 
 
 def main() -> None:

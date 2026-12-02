@@ -114,6 +114,9 @@ class Settings:
     stt_backend: str = "local"
     stt_server_url: str | None = None      # remote 서버 주소 (.env STT_SERVER_URL, 예: ws://192.168.0.10:6006)
     stt_timeout_s: float = 2.0             # remote 연결·응답 각각의 최대 대기
+    # 음성 명령 → ESP32 walk·stop 연결 (controllers/voice_controller.py, Phase 7 일부). 기본 false = 마이크를 열지 않음.
+    # 켜도 "출발/걷자"→walk, "멈춰/멈춰 주세요"→stop만. 담당자 협의·안전 조건 확인 전에는 켜지 않는다 (docs/features.md Phase 7)
+    voice_commands_enabled: bool = False
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
@@ -333,6 +336,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         stt_backend=(env.get("STT_BACKEND") or "local").strip().lower(),
         stt_server_url=(env.get("STT_SERVER_URL") or "").strip() or None,
         stt_timeout_s=_float(env.get("STT_TIMEOUT_S"), 2.0),
+        voice_commands_enabled=_bool(env.get("VOICE_COMMANDS_ENABLED"), default=False),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
         f4_guide_track_start=_opt_int(env.get("F4_GUIDE_TRACK_START")),
