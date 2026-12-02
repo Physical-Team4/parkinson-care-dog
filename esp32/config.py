@@ -53,12 +53,18 @@ NOTICE_BEEP_VOLUME = 150
 # Hiwonder.Battery_power() = mV. 2S LiPo 기준 6.4V = 0%, 8.4V = 100% (serial-protocol.md에 정한 값)
 DOG_BATTERY_EMPTY_MV = 6400
 DOG_BATTERY_FULL_MV = 8400
-# 이보다 높으면 LiPo가 아닌 외부 전원(충전기 등) → None, mode "charging"
+# 이보다 높으면 2S LiPo 전압이 아님 → %는 None. DOG_BATTERY_CHARGE_DETECT가 False면 "측정 불가", True면 mode "charging"
 DOG_BATTERY_MAX_VALID_MV = 8900
+# 전압으로 충전기 연결을 추정할지. False (2026-12-03, D): 실기기에서 이 추정이 한 번도 맞지 않았다.
+#   - 11-28: 충전기를 꽂았는데 idle, 충전기 없이 charging (validation 2026-11-28)
+#   - 12-01·12-03: 충전기 없이 12660·12600 고정(ADC 포화)인데 charging → 리듬 보행·이동 명령도 "바쁨"으로 거절됨
+#   충전기 연결·분리·만충 때 dog_battery_mv를 실측해 기준이 생기면 True로 (docs/todo.md "MechDog 충전 감지").
+DOG_BATTERY_CHARGE_DETECT = False
 # 이 값 이상 = 측정 회로 포화 → "측정 불가" (충전 중으로 보지 않음, %도 None). None이면 이 판정을 끔.
-#   실측 2026-12-01 (D, COM10 보드): Battery_power()가 계속 12660, 같은 때 ADC(Pin 34) read()=4095(최댓값),
-#   read_uv()=3,165,000 → 3.165V × 4(분압비) = 12660. 실제 전압이 아니라 "재지 못함" 값 (2026-11-27 보조배터리 때도 12660 고정).
-DOG_BATTERY_SATURATED_MV = 12660
+#   ADC(Pin 34) read()=4095(최댓값)일 때 Battery_power() 값은 보드(칩 보정값)마다 다르다:
+#   2026-12-01 COM10 보드 12660 (read_uv 3,165,000 × 분압 4), 2026-12-03 보고 12600 → 한 보드 값에 맞추지 않고 여유를 둠.
+#   2S LiPo(최대 8.4V)·충전기에서 나올 수 없는 값이라 낮춰도 실제 배터리 값을 가리지 않는다.
+DOG_BATTERY_SATURATED_MV = 12000
 DOG_BATTERY_READ_MS = 1000          # 전압 읽는 간격 (2026-11-30: 5000 → 1000, 중앙값 필터에 쓸 값을 모으려고)
 DOG_BATTERY_WINDOW_MS = 15000       # 최근 이 시간 안의 값들의 중앙값으로 판단 (서보 움직임 순간 전압 강하·잡음 무시)
 DOG_BATTERY_HYSTERESIS_PCT = 2      # %가 이만큼 이상 바뀔 때만 새 값 (1%p 깜빡임 방지). 임시값, 실기기 확인 후 조정

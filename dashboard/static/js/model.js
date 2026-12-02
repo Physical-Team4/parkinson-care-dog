@@ -120,9 +120,10 @@ export const has = v => v !== null && v !== undefined;
  * 연결 항목별 표시 값. 받지 못한 값은 측정값처럼 보이지 않게 "미연동"/"데이터 없음".
  * 로봇 신호가 끊기면(offline·조회 실패) 배터리·충전은 "지금 값"으로 보이지 않게 한다 (마지막 값은 last로 따로).
  *   dogCharging: MechDog 충전. ESP32에 충전 신호선이 없어 전압이 LiPo 최대(8.9V)를 넘을 때 mode "charging"으로만 알려 온다
+ *     (2026-12-03부터 ESP32 쪽 추정이 기본 꺼짐 DOG_BATTERY_CHARGE_DETECT → 지금은 charging이 오지 않음)
  *                → "외부 전원 감지"로 표시 (충전 완료·충전 중 구분 불가, docs/todo.md "MechDog 충전 감지")
  *   piCharging: 라즈베리파이 X1200 충전기 연결 여부 (pi_charging, GPIO6)
- *   ESP32 응답 중인데 잔량 null이고 충전도 아니면 = 전압을 못 잼 (ADC 포화 12660mV 등, 2026-12-01) → 잔량·충전 둘 다 "측정 불가"
+ *   ESP32 응답 중인데 잔량 null이고 충전도 아니면 = 전압을 못 잼 (ADC 포화 12600·12660mV 등, 2026-12-01·03) → 잔량·충전 둘 다 "측정 불가"
  */
 export function connectionRows(view){
   const s = view.status, on = view.online;

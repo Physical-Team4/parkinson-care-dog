@@ -52,6 +52,7 @@
 
 - `mode`: `idle` / `walking` / `paused`(ToF 대기) / `medication` / `alarm` / `charging` (초안)
   - `charging` (2026-11-27 추가, D): 대기 중에 전원 전압이 `DOG_BATTERY_MAX_VALID_MV`보다 높음 = 충전기·외부 전원 연결. 이때 `dog_battery_pct`는 `null`.
+    **2026-12-03 (D): 기본 꺼짐** — 실기기에서 전압 추정이 맞지 않아(충전기 없이 12600·12660 고정인데 `charging`) `esp32/config.py` `DOG_BATTERY_CHARGE_DETECT = False`. 지금은 ESP32가 `charging`을 보내지 않는다. 형식은 그대로라 Pi·대시보드 변경 없음 (받으면 지금처럼 처리).
     우선순위 보행 > 복약 알림 > 충전 > 대기. 멈춰 있는 모드라 F7 누적에는 영향 없음 (이동 모드 아님). 대시보드는 "충전 중"으로 표시.
 - F3 리듬 큐잉 (`esp32/services/rhythm.py`, 2026-12-01 C):
   - `walk`를 받으면 뒤 ToF가 있을 때 먼저 `paused`로 사람을 기다린다 (박자음·레이저는 계속). 사람이 `follow_limit_cm` 안에 `FOLLOW_FOUND_CONFIRM_MS` 이어지면 `walking`.
@@ -71,6 +72,7 @@
   `charging`(외부 전원) 판정도 같은 중앙값으로 → 한 번 튄 값으로 깜빡이지 않음. **충전 신호선이 없어** 만충 LiPo(8.4V)와 충전 중은 구분 못 함 ([todo.md](todo.md) "MechDog 충전 감지").
   전압은 펌웨어 `Hiwonder.Battery_power()`(mV, 2026-11-27 확인). `DOG_BATTERY_MAX_VALID_MV`(8.9V)보다 높으면 LiPo가 아닌 외부 전원(보조배터리 등)으로 보고 `null` ([mechdog-motion.md](mechdog-motion.md#배터리-전압)).
   **측정 불가** (2026-12-01, D): 중앙값이 `DOG_BATTERY_SATURATED_MV`(12660) 이상이면 측정 회로(ADC Pin 34)가 최댓값(4095)에 걸린 것 → `dog_battery_pct` `null`이고 `charging`으로도 보내지 않는다 (`mode`는 `idle`).
+  2026-12-03 (D): 포화값이 보드마다 달라(12660·12600) 기준을 **12000**으로 낮춤. 충전 추정을 끈 동안에는 8.9V를 넘는 값도 모두 측정 불가 (`charging` 아님).
   대시보드는 ESP32 응답 중 + 잔량 `null` + 충전 아님을 잔량·충전 모두 "측정 불가"로 표시. 메시지 형식은 그대로 (Pi·DB 변경 없음).
 - `robot_tipped` (`esp32/services/tilt.py`): IMU `read_angle()` 기울기 X(좌우)나 Y(앞뒤)가 `TIP_ANGLE_DEG`(45°) 이상인 상태가
   `TIP_HOLD_MS`(1초) 이어지면 true, 둘 다 `TIP_CLEAR_DEG`(30°) 미만으로 `TIP_CLEAR_MS`(2초) 이어지면 false (잠깐 들거나 부딪힌 것은 무시).
