@@ -208,3 +208,54 @@ def test_pi_lost_while_waiting_for_person_also_stops(env):
     r.start(96, now=0)                                  # 뒤에 사람 없음 → paused (박자음은 나는 중)
     assert r.mode == "paused"
     assert r.guard_pi(False, 500) is True and r.mode == "idle"
+
+
+# ── 레이저: 리듬 큐잉 밖에서는 꺼짐 유지 ──
+def test_laser_guard_runs_while_idle(env):
+    r = env.r
+    run(r, 0, 1000)                                    # 보행 안 함
+    guards = [c for c in r.laser.calls if c[0] == "guard"]
+    assert len(guards) >= 1000 // config.LASER_GUARD_MS
+    assert not [c for c in r.laser.calls if c[0] == "on"]
+
+
+def test_forced_laser_off_does_not_outlive_session(env):
+    r = env.r
+    env.tof.cm = 80
+    r.start(96, now=0)
+    r.force_laser(False)                               # 이번 보행 동안 깜빡임 끔
+    run(r, 0, 3000)
+    assert not [c for c in r.laser.calls if c[0] == "on"]
+    r.stop(now=3000)
+    r.start(96, now=4000)                              # 다음 보행은 다시 박자 깜빡임
+    run(r, 4000, 6000)
+    assert [c for c in r.laser.calls if c[0] == "on"]
+
+
+def test_laser_driver_reclaims_pin(monkeypatch):
+    calls = []
+
+    class FakePin:
+        OUT = 1
+
+        def __init__(self, n, mode=None, value=None):
+            calls.append(("new", n, value))
+
+        def init(self, mode, value=None):
+            calls.append(("init", value))
+
+        def value(self, v):
+            calls.append(("value", v))
+
+    monkeypatch.setitem(sys.modules, "machine", types.SimpleNamespace(Pin=FakePin))
+    sys.modules.pop("drivers.laser", None)
+    from drivers import laser as laser_mod
+    las = laser_mod.Laser(23)
+    assert calls[0] == ("new", 23, 0) and las.is_on() is False
+    las.on()
+    las.guard()                                        # 켜져 있을 때는 건드리지 않음
+    assert calls[-1] == ("init", 1)
+    las.off()
+    las.guard()
+    assert calls[-2:] == [("init", 0), ("init", 0)]
+    assert laser_mod.Laser(None).is_on() is None

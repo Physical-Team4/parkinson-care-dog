@@ -23,6 +23,7 @@ class Rhythm:
         self._next_beat = None
         self._laser_off_at = None
         self._forced_laser = None
+        self._guard_at = None         # 다음 레이저 꺼짐 재확인 시각
         # 세션 (gait_end)
         self.stop_count = 0
         self.restart_count = 0
@@ -49,6 +50,7 @@ class Rhythm:
         now = utime.ticks_ms() if now is None else now
         self.beat_count = 0
         self._next_beat = now
+        self._forced_laser = None     # 이전 laser 강제 명령은 새 보행에 넘기지 않음
         self.stop_count = self.restart_count = 0
         self._started_ms = now
         self._target_bpm = bpm
@@ -82,6 +84,7 @@ class Rhythm:
         self.mode = "idle"
         self._next_beat = None
         self.follow_distance_cm = None
+        self._forced_laser = None     # 강제 끄기가 다음 보행까지 남지 않게 (2026-12-02 검증 4-6)
         self.laser.off()
         self.gait.stop()
         self.mp3.pause()
@@ -167,6 +170,9 @@ class Rhythm:
 
     def tick(self, now):
         self.gait.tick(now)
+        if self._guard_at is None or utime.ticks_diff(now, self._guard_at) >= 0:
+            self._guard_at = utime.ticks_add(now, config.LASER_GUARD_MS)
+            self.laser.guard()        # 꺼져 있어야 할 때 다시 끔 (펌웨어가 IO23을 건드림, drivers/laser.py)
         if self._laser_off_at is not None and utime.ticks_diff(now, self._laser_off_at) >= 0:
             if self._forced_laser is None:
                 self.laser.off()
