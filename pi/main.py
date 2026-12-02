@@ -205,9 +205,21 @@ def send_voice_actions(voice, esp32, next_id, vision=None, nav=None) -> int:
     return sent
 
 
+def _stop_on_sigterm(signum, frame) -> None:
+    """systemd stop·재부팅은 SIGTERM을 보낸다. 기본 동작은 finally 없이 바로 끝나므로 예외로 바꿔
+    run()의 정리(이동 nav_stop, 음성·비전 멈춤, 명령 결과 기록, 시리얼 닫기)가 실행되게 한다."""
+    raise SystemExit(0)
+
+
 def main() -> None:
+    import signal
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    run(load_settings())
+    signal.signal(signal.SIGTERM, _stop_on_sigterm)
+    log.info("PD-Dog 앱 시작")
+    try:
+        run(load_settings())
+    finally:
+        log.info("PD-Dog 앱 끝")
 
 
 if __name__ == "__main__":
