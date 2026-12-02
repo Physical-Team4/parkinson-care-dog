@@ -3,7 +3,7 @@
 # - 보드의 포트 번호와 코드의 버스 번호가 다를 수 있어 TOF_I2C_BUS를 먼저, 없으면 다른 버스를 scan()으로 찾는다.
 # - 블로킹 금지: update(now)는 새 측정이 있을 때만 읽는다 (센서가 연속 측정).
 # - distance_cm(): 최근 TOF_MEDIAN_N개 중 절반 넘게 유효하면 중앙값(cm), 아니면 None.
-# 센서를 못 찾으면 꺼진 채로 동작 (리듬 큐잉은 기다리지 않고 바로 걷는다).
+# 센서를 못 찾으면 꺼진 채로 동작. 리듬 큐잉은 보행 시작 때 find()로 다시 찾고, 그래도 없으면 시작을 거부한다 (RHYTHM_REQUIRE_TOF).
 import utime
 
 import config
@@ -31,9 +31,18 @@ class VL53L1X:
         self._hist = []
         self._last_new = None     # 마지막 새 측정 시각
         self._last_read = None
+        self._given = i2c
         if not config.TOF_ENABLED and i2c is None:
             return
-        for bus, dev in self._candidates(i2c):
+        self.find()
+
+    def find(self):
+        """센서를 찾아 연속 측정 시작. 찾으면 True. 부팅 때와, 못 찾았으면 보행 시작 때 다시 부른다
+        (2026-12-02 검증 5-1: 부팅 때 가끔 못 찾음). 센서가 있으면 초기화에 최대 약 2초 걸린다."""
+        if not config.TOF_ENABLED and self._given is None:
+            return False
+        self._hist, self._last_new, self._last_read = [], None, None
+        for bus, dev in self._candidates(self._given):
             try:
                 if config.TOF_ADDR not in dev.scan():
                     continue
@@ -41,11 +50,13 @@ class VL53L1X:
                 self._init()
                 self.enabled, self.bus = True, bus
                 log("tof ok bus " + str(bus) + " " + self._mode)
-                return
+                return True
             except Exception as e:
                 log("warn: tof init failed bus " + str(bus) + " " + repr(e))
         self._i2c = None
-        log("warn: no tof - rhythm walks without waiting for the person")
+        self.enabled = False
+        log("warn: no tof")
+        return False
 
     def _candidates(self, i2c):
         if i2c is not None:

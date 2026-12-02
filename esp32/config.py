@@ -19,18 +19,19 @@ LASER_PIN = 23              # 확인됨 (2026-11-27, C): 핀 찾기 테스트에
 # ── 내장: 머리 발광 초음파 RGB 눈 (IIC1). 터치 피드백 ──
 EYES_I2C_BUS = 1
 
-# ── 포트 1: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
+# ── 포트 2: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
 TOF_I2C_BUS = 1             # 먼저 찾을 버스. 실기기 scan()에서 버스 1에 0x29 (C, Tof_test.py). 없으면 다른 버스도 찾음
 TOF_ADDR = 0x29
 TOF_ENABLED = True          # 켬 (2026-12-01 C): Tof_test.py로 거리 읽기 확인. False면 사람을 기다리지 않고 바로 걷는다
 TOF_READ_MS = 50            # 새 측정 확인 간격
 TOF_STALE_MS = 500          # 이 시간 새 측정이 없으면 값 버림 (센서 멈춤)
 TOF_MEDIAN_N = 5            # 최근 몇 개의 중앙값을 쓸지
+RHYTHM_REQUIRE_TOF = True   # True: ToF가 없으면 리듬 보행 시작 거부 (ack err "no tof"). False면 사람을 기다리지 않고 바로 걷는다
 
-# ── 포트 2: MP3 (IIC1) ──
-MP3_I2C_BUS = 1             # pinmap 기준 IIC1. TODO(C·D): 실기기 테스트에서는 IIC2로도 재생됨 → 실제 연결 포트 확인
+# ── 포트 1: MP3 (IIC2) ──
+MP3_I2C_BUS = 2             # 확인됨 (2026-12-03, C): MP3는 포트 1 = 버스 2 (WonderEcho도 포트 1에서 버스 2). 없으면 다른 버스도 찾음
 MP3_VOLUME = 25             # F3 테스트에서 쓴 값
-MP3_TRACK_BEAT = None       # TODO(C·D): SD카드에서 박자음(박수) 트랙 번호 확인 후 입력 (테스트 때는 30 사용, 박수 소리 아님)
+MP3_TRACK_BEAT = 25         # 확인됨 (2026-12-03, C): SD카드 박수 소리 트랙
 MP3_TRACK_ALARM = None
 MP3_TRACK_MEDICATION = None
 MP3_TRACK_PI_LOW = None     # TODO(D): "로봇 배터리를 충전해 주세요" 안내 (pi_low)

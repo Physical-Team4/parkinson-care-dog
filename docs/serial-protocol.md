@@ -56,7 +56,7 @@
 - F3 리듬 큐잉 (`esp32/services/rhythm.py`, 2026-12-01 C):
   - `walk`를 받으면 뒤 ToF가 있을 때 먼저 `paused`로 사람을 기다린다 (박자음·레이저는 계속). 사람이 `follow_limit_cm` 안에 `FOLLOW_FOUND_CONFIRM_MS` 이어지면 `walking`.
   - 걷다가 `FOLLOW_LOST_CONFIRM_MS` 동안 사람이 없으면 `paused` (`stop_count` +1), 다시 나타나면 `walking` (`restart_count` +1). 처음 사람을 찾아 출발하는 것은 세지 않는다.
-  - `FOLLOW_LOST_END_MS` 동안 계속 없으면 보행을 끝낸다. ToF가 없으면(`TOF_ENABLED = False`·센서 못 찾음) 기다리지 않고 바로 걷는다.
+  - `FOLLOW_LOST_END_MS` 동안 계속 없으면 보행을 끝낸다. ToF가 없으면(`TOF_ENABLED = False`·센서 못 찾음) 시작할 때 한 번 더 찾고, 그래도 없으면 **시작을 거부**한다: `ack ok:false err:"no tof"` (`RHYTHM_REQUIRE_TOF`, 2026-12-03 C. 2026-12-02 검증 5-1: 부팅 때 ToF를 못 찾으면 사람과 상관없이 계속 걸었음). 박자가 범위 밖이면 `err:"bpm range"`.
   - 보행이 끝나면(`stop`·사람 놓침) `gait_end` 1번 (사람이 한 번도 안 와서 걷지 않고 끝나면 보내지 않음). Pi는 `gait_sessions`에 넣는다 (`robot_controller.gait_session_from_msg`). `started_ms`·`ended_ms`는 ESP32 `ticks_ms` (Pi는 받은 시각 − 길이로 시작 시각 계산), `avg_bpm`은 보행 동안 박자의 시간 가중 평균, `target_bpm`은 `walk`로 받은 박자 (2026-12-01 추가, 선택 필드).
   - 이미 보행 중에 `walk`가 또 오면 세션을 새로 시작하지 않고 박자만 바꾼다.
   - `follow_distance_cm`: 보행 중(`walking`·`paused`) 뒤 ToF 거리(최근 5개 중앙값), 못 재거나 보행 중이 아니면 `null`.

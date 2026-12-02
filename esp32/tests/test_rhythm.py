@@ -32,8 +32,14 @@ class Fake:
 
 
 class FakeTof:
-    def __init__(self, enabled=True):
+    def __init__(self, enabled=True, found_on_retry=False):
         self.enabled, self.cm = enabled, None
+        self.found_on_retry, self.finds = found_on_retry, 0
+
+    def find(self):
+        self.finds += 1
+        self.enabled = self.enabled or self.found_on_retry
+        return self.enabled
 
     def update(self, now):
         pass
@@ -122,7 +128,31 @@ def test_avg_bpm_is_time_weighted_and_walk_again_only_changes_bpm(env):
     assert end["avg_bpm"] == 90.0 and end["target_bpm"] == 80 and end["started_ms"] == 0
 
 
-def test_without_tof_walks_right_away(monkeypatch):
+def test_without_tof_start_is_refused(monkeypatch):
+    monkeypatch.setattr(rhythm_mod, "log", lambda *_: None)
+    monkeypatch.setattr(config, "RHYTHM_REQUIRE_TOF", True)
+    gait, tof = Fake(), FakeTof(enabled=False)
+    r = rhythm_mod.Rhythm(Fake(), gait, Fake(), tof)
+    assert r.start(96, now=0) == (False, "no tof")     # 사람과 상관없이 걷지 않음 (검증 5-1)
+    assert r.mode == "idle" and walks(gait) == 0 and tof.finds == 1
+    assert rhythm_mod.Rhythm(Fake(), gait, Fake(), None).start(96, now=0) == (False, "no tof")
+
+
+def test_tof_found_again_at_start(monkeypatch):
+    monkeypatch.setattr(rhythm_mod, "log", lambda *_: None)
+    monkeypatch.setattr(config, "RHYTHM_REQUIRE_TOF", True)
+    tof = FakeTof(enabled=False, found_on_retry=True)  # 부팅 때 못 찾았지만 시작할 때 찾음
+    r = rhythm_mod.Rhythm(Fake(), Fake(), Fake(), tof)
+    assert r.start(96, now=0) == (True, None) and r.mode == "paused"
+
+
+def test_bad_bpm_refused_before_tof_check(env):
+    env.tof.enabled = False
+    assert env.r.start(150, now=0) == (False, "bpm range") and env.tof.finds == 0
+
+
+def test_without_tof_walks_right_away_when_allowed(monkeypatch):
+    monkeypatch.setattr(config, "RHYTHM_REQUIRE_TOF", False)
     sent = []
     monkeypatch.setattr(rhythm_mod, "send", sent.append)
     monkeypatch.setattr(rhythm_mod, "log", lambda *_: None)
