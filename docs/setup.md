@@ -207,9 +207,11 @@ python -m pi.app.adapters.x1200
 1초마다 `SOC`·`VCELL`·`GPIO6`·`CPU` 값이 나온다. X1200 USB-C 충전기를 꽂았다 뺐다 하며 `GPIO6` 값을 본다.
 충전기를 꽂았을 때 값(0 또는 1)을 Pi의 `.env`에 `X1200_PLD_POWER_OK_LEVEL=<값>`으로 넣는다.
 비워 두면 전원 감지와 `pi_charging`이 꺼진다 (null). 결과는 이 섹션에 기록:
-- [ ] `i2cdetect` 0x36: (결과)
-- [ ] SOC·VCELL이 멀티미터 전압과 맞는지: (결과)
-- [ ] 충전기 연결 시 GPIO6 = (0/1)
+- [x] `i2cdetect` 0x36: 잔량 칩 읽힘 (A Pi, 2026-12-02 — `python -m pi.app.adapters.x1200`에서 SOC·VCELL 출력)
+- [ ] SOC·VCELL이 멀티미터 전압과 맞는지: (결과) — A Pi 2026-12-02: SOC 16.5%, VCELL 3.52V(배터리)·3.95V(충전 중), SOC는 몇 분간 그대로
+- [x] 충전기 연결 시 GPIO6 = **1** (A Pi, 2026-12-02. 꽂으면 1, 빼면 0) → `.env` `X1200_PLD_POWER_OK_LEVEL=1`
+- [x] EEPROM `PSU_MAX_CURRENT=5000` 적용 확인 (A Pi, 2026-12-02)
+- [x] 안전 종료 권한 (아래 4) `visudo -c` OK, `sudo -n shutdown --help` OK (A Pi, 2026-12-02)
 
 **4) 안전 종료 권한** — 앱이 배터리 10% 미만에서 `sudo -n /usr/sbin/shutdown -h now`를 실행한다.
 비밀번호 없이 이 명령 하나만 허용 (`<user>`는 Pi 사용자 이름):
