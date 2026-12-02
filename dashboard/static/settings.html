@@ -95,6 +95,13 @@ input[type=text],input[type=time],input[type=number]{border:1px solid var(--line
 </section>
 
 <section class="card">
+  <div><div class="fid">이동</div><h2>🧭 로봇 방으로 보내기</h2></div>
+  <label class="check"><input type="checkbox" id="watchAfter"> 방에 도착하면 그 자리에서 사람 지켜보기</label>
+  <div class="muted">로봇이 <b>걷지 않고 제자리에서만</b> 돌며 사람을 화면 가운데에 두고 넘어짐·움직임 없음을 지켜봐요.
+    사람이 안 보이면 좌우 90°까지 한 번 둘러보고 5분마다 다시 둘러봐요. 끄면 도착한 방향 그대로 멈춰 있어요.</div>
+</section>
+
+<section class="card">
   <div><div class="fid">F4</div><h2>🗣️ 발성 훈련</h2></div>
   <div class="muted" id="voiceGuideInfo" hidden>지금 발성 훈련은 로봇이 스피커로 <b>안내만</b> 하는 방식이라(팀 결정 D-016) 목소리 크기를 재지 않아요.
     그래서 목표 목소리 크기는 지금 쓰이지 않아 숨겨 두었어요. 저장돼 있던 값(<b id="voiceKept">-</b>)은 지우지 않고 그대로 둬요.
@@ -241,10 +248,12 @@ $("fixedBpm").textContent = M.RHYTHM_FIXED_BPM ? `${M.RHYTHM_FIXED_BPM}보/분 (
 let saved = null;
 function showSlider(id, out, unit){ $(out).replaceChildren(String($(id).value), el("small", unit)); }
 SLIDERS.forEach(([id, out, unit]) => $(id).addEventListener("input", () => { showSlider(id, out, unit); setMsg("저장하지 않은 변경이 있어요"); }));
+$("watchAfter").addEventListener("change", () => setMsg("저장하지 않은 변경이 있어요"));
 function fill(s){
   saved = s;
   $("voiceKept").textContent = s.target_db + "dB";
   SLIDERS.forEach(([id, out, unit, key]) => { $(id).value = s[key]; showSlider(id, out, unit); });
+  $("watchAfter").checked = s.watch_after_arrival !== false;   // 열이 없던 예전 DB는 켬
   setMsg(s.updated_at ? `마지막 저장: ${new Date(s.updated_at).toLocaleString("ko-KR")}` : "아직 저장한 적 없어요 (기본값)");
 }
 async function loadSettings(){
@@ -259,6 +268,7 @@ $("saveBtn").addEventListener("click", async () => {
     if (!M.validSetting(key, v)){ setMsg("허용 범위를 벗어난 값이 있어요", "err"); return; }
     if (v !== saved[key]) patch[key] = v;
   }
+  if ($("watchAfter").checked !== (saved.watch_after_arrival !== false)) patch.watch_after_arrival = $("watchAfter").checked;
   if (!Object.keys(patch).length){ setMsg("바뀐 값이 없어요"); return; }
   $("saveBtn").disabled = true;
   try{

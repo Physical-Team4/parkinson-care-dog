@@ -94,9 +94,12 @@ class NavRunner:
             return "sleep_hours"           # 밤 이동 안 함 (어두우면 마커·장애물 인식이 약함, A 확정 2026-12-02)
         return None
 
-    def start(self, goal: str, now: float, fall_alarms: int = 0) -> None:
+    def start(self, goal: str, now: float, fall_alarms: int = 0, turn_back: tuple[int, float] | None = None) -> None:
+        """turn_back=(각도, 초): 지켜보기(M5)로 돈 만큼 먼저 되돌아 마커 쪽을 본 뒤 찾기 (마커가 보이면 바로 멈춤)."""
         self.goal = goal
         self.route = RouteNavigator(self.cfg, self.home, goal)
+        if turn_back is not None:
+            self.route.start_turn(turn_back[0], turn_back[1], now)
         self._start = self._last_seen = now
         self._last_marker = None
         self._esp32_lost_at = None
@@ -119,6 +122,7 @@ class NavRunner:
             return self._end(RunnerStep("fail", reason=cancel))
         known = [m for m in markers if m.marker_id in self.home.markers]
         if known:
+            self.route.cancel_turn()        # 되돌다 지도 마커가 보이면 바로 그 마커로
             self._last_seen = now
             self._last_marker = max(known, key=lambda m: m.side_px).marker_id
         elif now - self._last_seen >= self.lost_alert_s:

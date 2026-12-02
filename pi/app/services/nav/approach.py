@@ -135,6 +135,19 @@ class MarkerApproach:
                         self._scan_log = []
         return None
 
+    def start_turn(self, angle: int, seconds: float, now: float) -> None:
+        """먼저 제자리에서 angle 방향으로 seconds 동안 돈다 (지켜보기 뒤 마커 쪽으로 되돌기, M5).
+        못 찾으면 같은 방향으로 이어서 둘러본다. 도는 중 목표 마커가 보이면 바로 다가가기 (cancel_turn)."""
+        if seconds <= 0 or angle == 0:
+            return
+        sign = 1 if self.cfg.invert_turn else -1
+        self._last_off = 1.0 if (sign > 0) == (angle > 0) else -1.0   # 둘러보기 회전이 같은 방향이 되게
+        self._start_maneuver([("turnback", 0, int(angle), seconds)], now, None)
+
+    def cancel_turn(self) -> None:
+        if self._man is not None and self._man[self._man_i][0] == "turnback":
+            self._man = None
+
     def on_reject(self, err: str | None, now: float) -> None:
         """ESP32 거절 알림. 앞 장애물이면: 뒤로 → 돌기(좌우 번갈아) → (마커로 가던 중이면) 조금 앞으로 돌아가기."""
         if err != "obstacle":

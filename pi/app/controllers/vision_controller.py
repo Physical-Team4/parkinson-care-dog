@@ -114,6 +114,7 @@ class VisionController:
         self.nav_markers = False                # 이동 중(M6) → 프레임마다 마커 인식 (평소엔 잠자리 시간대만)
         self.last_markers: list[MarkerObs] = []
         self.last_markers_t: float | None = None
+        self.last_frame_t: float | None = None   # 마지막으로 판정한 프레임 시각 (지켜보기용 사람 위치)
 
     def start(self) -> None:
         self.worker.start()
@@ -123,6 +124,12 @@ class VisionController:
         if self.last_markers_t is None or now_s - self.last_markers_t > max_age_s:
             return []
         return self.last_markers
+
+    def people_cx(self, now_s: float, max_age_s: float = 0.5) -> list[float]:
+        """지금 보이는 사람들의 화면 가로 가운데 (0~1). 지켜보기(M5)가 사람 쪽으로 돌 때 쓴다."""
+        if self.last_frame_t is None or now_s - self.last_frame_t > max_age_s:
+            return []
+        return [(p.bbox[0] + p.bbox[2]) / 2 for p in self.monitor.people]
 
     @property
     def fall_alarm_count(self) -> int:
@@ -146,6 +153,7 @@ class VisionController:
             self.last_pose = self.monitor.update(fr.people, fr.t, robot_mode, esp32_ok, fr.markers)
             if fr.markers is not None:
                 self.last_markers, self.last_markers_t = fr.markers, fr.t
+            self.last_frame_t = fr.t
             n += 1
         if self.worker.error and not self._warned_dead:
             self._warned_dead = True

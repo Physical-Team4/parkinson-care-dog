@@ -21,7 +21,8 @@ from typing import Any
 from pi.app.controllers.command_controller import NAV_KINDS, CommandWorker
 from pi.app.services.nav.approach import ApproachConfig
 from pi.app.services.nav.home_map import HomeMap
-from pi.app.services.nav.runner import NavRunner, RobotView, RunnerStep
+from pi.app.services.nav.runner import BUSY_MODES, NavRunner, RobotView, RunnerStep
+from pi.app.services.nav.watch import WatchConfig, WatchRunner
 from pi.app.views import serial_messages as sm
 from pi.app.views.api_schemas import AlertReport
 
@@ -37,8 +38,13 @@ def _utcnow() -> datetime:
 class NavController:
     def __init__(self, runner: NavRunner, worker: CommandWorker, send: Callable[[bytes], None],
                  next_id: Callable[[], int], submit: Callable[[Any], None], *, hz: float, ttl_ms: int,
-                 clock: Callable[[], datetime] = _utcnow, owns_worker: bool = True) -> None:
+                 clock: Callable[[], datetime] = _utcnow, owns_worker: bool = True,
+                 watch: WatchRunner | None = None, watch_enabled: Callable[[], bool] = lambda: True) -> None:
         self.runner = runner
+        self.watch = watch                      # 도착 뒤 제자리 지켜보기 (M5 줄인 버전). None이면 안 함
+        self.watch_enabled = watch_enabled      # 대시보드 설정 (settings.watch_after_arrival)
+        self._watch_falls = 0
+        self._watch_turning = False
         self.worker = worker
         self.inbox = worker.box("nav")
         self.owns_worker = owns_worker          # False면 main이 worker를 시작·정지 (리듬 명령과 같이 씀)
@@ -58,22 +64,32 @@ class NavController:
         return self.runner.active
 
     @property
+    def watching(self) -> bool:
+        return self.watch is not None and self.watch.active
+
+    @property
     def idle(self) -> bool:
-        """이동 중이 아니고 처리할 명령도 없음 → 메인 루프가 로봇 상태를 모으지 않아도 됨."""
-        return not self.runner.active and self.inbox.empty()
+        """이동·지켜보기 중이 아니고 처리할 명령도 없음 → 메인 루프가 로봇 상태를 모으지 않아도 됨."""
+        return not self.runner.active and not self.watching and self.inbox.empty()
 
     def start(self) -> None:
         if self.owns_worker:
             self.worker.start()
 
     # ── 메인 루프 ──
-    def tick(self, now: float, robot: RobotView, markers, fall_alarms: int = 0) -> None:
+    def tick(self, now: float, robot: RobotView, markers, fall_alarms: int = 0,
+             people_cx: list[float] | None = None) -> None:
         while True:
             try:
                 cmd = self.inbox.get_nowait()
             except queue.Empty:
                 break
             self._handle(cmd, now, robot, fall_alarms)
+        if self.watching and not self.runner.active:
+            if now - self._last_step >= self.period:
+                self._last_step = now
+                self._watch_tick(now, robot, fall_alarms, people_cx or [])
+            return
         if not self.runner.active or now - self._last_step < self.period:
             return
         self._last_step = now
@@ -86,6 +102,10 @@ class NavController:
         elif st.action == "done":
             log.info("이동 도착: %s %s", self.runner.goal, st.info)
             self._finish_run("done", None)
+            if self.watch is not None and self.watch_enabled():
+                self.watch.start(now)               # 도착한 자리에서 제자리로만 돌며 사람 지켜보기 (M5)
+                self._watch_falls, self._watch_turning = fall_alarms, False
+                log.info("지켜보기 시작 (제자리, 좌우 %.0f° 안)", self.watch.cfg.max_deg)
         elif st.action == "fail":
             log.warning("이동 실패 (%s): %s %s", st.reason, self.runner.goal, st.info)
             if st.alarm:
@@ -104,6 +124,7 @@ class NavController:
 
     def cancel(self, why: str) -> None:
         """다른 경로의 정지 (음성 "멈춰" 등): ESP32는 이미 섰다. Pi가 nav_move를 다시 보내지 않게 이동을 끝낸다."""
+        self._stop_watch(f"취소: {why}", send_stop=False)
         if self.runner.active:
             log.info("이동 취소: %s", why)
             self.runner.stop()
@@ -111,6 +132,7 @@ class NavController:
 
     def close(self) -> None:
         """앱 종료: 이동 중이면 멈추고 결과를 남긴다."""
+        self._stop_watch("앱 종료")
         if self.runner.active:
             self.runner.stop()
             self._finish_run("failed", "app_stopped")
@@ -121,6 +143,7 @@ class NavController:
     def _handle(self, cmd: dict, now: float, robot: RobotView, fall_alarms: int) -> None:
         cid, kind = cmd.get("id"), cmd.get("kind")
         if kind == "nav_stop":
+            self._stop_watch("대시보드 멈춤")
             if self.runner.active:
                 log.info("대시보드 이동 멈춤")
                 self.runner.stop()
@@ -141,9 +164,41 @@ class NavController:
                 self._alarm(block, now, {})
             self.worker.finish(cid, "failed", block)
             return
-        self.runner.start(goal, now, fall_alarms)
+        turn_back = None
+        if self.watching:
+            turned = self.watch.stop(now)
+            if abs(turned) > 0.3:               # 지켜보며 돈 만큼 반대로 먼저 돌아 마커 쪽을 본다
+                turn_back = (-int(self.watch.cfg.turn_deg) if turned > 0 else int(self.watch.cfg.turn_deg),
+                             abs(turned))
+            self.send(sm.nav_stop())
+        self.runner.start(goal, now, fall_alarms, turn_back)
         self.cmd_id, self._ids, self._last_step = cid, set(), float("-inf")   # 첫 단계는 바로
         log.info("이동 시작: %s (명령 %s)", goal, cid)
+
+    # ── 지켜보기 (M5 줄인 버전) ──
+    def _watch_tick(self, now: float, robot: RobotView, fall_alarms: int, people_cx: list[float]) -> None:
+        if fall_alarms > self._watch_falls:
+            self._stop_watch("낙상 알람 → 멈춰서 지켜봄")      # 카메라가 멈춰 있어야 판정이 정확
+            return
+        if not robot.esp32_ok or robot.tipped or robot.mode in BUSY_MODES:
+            self._stop_watch(f"다른 동작·상태 ({robot.mode})")
+            return
+        ws = self.watch.step(people_cx, now)
+        if ws.angle:
+            self.send(sm.nav_move(0, ws.angle, self.ttl_ms, msg_id=self.next_id()))
+            self._watch_turning = True
+        elif self._watch_turning:
+            self.send(sm.nav_stop())            # 바로 세운다 (ttl 동안 더 돌면 돈 양 계산이 틀어짐)
+            self._watch_turning = False
+
+    def _stop_watch(self, why: str, send_stop: bool = True) -> None:
+        if not self.watching:
+            return
+        self.watch.stop()
+        log.info("지켜보기 끝: %s", why)
+        if send_stop and self._watch_turning:
+            self.send(sm.nav_stop())
+        self._watch_turning = False
 
     def _finish_run(self, status: str, error: str | None) -> None:
         self.send(sm.nav_stop())
@@ -159,7 +214,8 @@ class NavController:
 
 def build_nav(settings, remote, submit: Callable[[Any], None], send: Callable[[bytes], None],
               next_id: Callable[[], int], *, local_time: Callable[[], Any] | None = None,
-              worker: CommandWorker | None = None) -> NavController | None:
+              worker: CommandWorker | None = None,
+              watch_enabled: Callable[[], bool] | None = None) -> NavController | None:
     """앱 이동 기능. NAV_APP_ENABLED=false면 None. 지도가 없어도 만든다 (명령에 no_map으로 답하고 알람)."""
     if not settings.nav_app_enabled:
         log.info("NAV_APP_ENABLED=false → 대시보드 이동 명령 끔")
@@ -180,8 +236,9 @@ def build_nav(settings, remote, submit: Callable[[Any], None], send: Callable[[b
     worker.set_rooms(home.room_list() if home else [])
     log.info("대시보드 이동 명령 켬: 방 %s, 길 잃음 %d초", list(home.rooms) if home else "없음 (지도 없음)",
              settings.nav_lost_alert_s)
+    watch = WatchRunner(WatchConfig.from_settings(settings)) if settings.nav_watch_enabled else None
     return NavController(runner, worker, send, next_id, submit, hz=settings.nav_hz, ttl_ms=settings.nav_ttl_ms,
-                         owns_worker=owns)
+                         owns_worker=owns, watch=watch, watch_enabled=watch_enabled or (lambda: True))
 
 
 def _load_map(path: Path | None) -> HomeMap | None:

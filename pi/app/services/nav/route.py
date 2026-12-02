@@ -27,6 +27,12 @@ class RouteNavigator:
     def target(self) -> int | None:
         return self.path[self.leg] if self.path else None
 
+    def start_turn(self, angle: int, seconds: float, now: float) -> None:
+        self._approach.start_turn(angle, seconds, now)
+
+    def cancel_turn(self) -> None:
+        self._approach.cancel_turn()
+
     def on_reject(self, err, now) -> None:
         self._approach.on_reject(err, now)
 

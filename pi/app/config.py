@@ -249,6 +249,10 @@ class Settings:
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
     # M6 앱 이동 (대시보드 robot_commands, controllers/nav_controller.py). false면 명령을 가져오지 않음 (.env NAV_APP_ENABLED)
     nav_app_enabled: bool = True
+    # M5 줄인 버전: 방에 도착하면 제자리에서만 돌며 사람 지켜보기 (걷지 않음). 대시보드 설정 watch_after_arrival로도 끔
+    nav_watch_enabled: bool = True          # .env NAV_WATCH_ENABLED (false면 기능 자체를 끔)
+    nav_watch_max_deg: float = 90.0         # 마커 방향 기준 좌우 최대 회전 (다음 길찾기 때 마커를 빨리 다시 찾게)
+    nav_watch_rescan_s: float = 300.0       # 사람이 안 보이면 이만큼마다 한 번 둘러보기 (계속 돌면 서보 열·배터리)
     rhythm_commands_enabled: bool = True   # 대시보드 리듬 보행 시작·정지 (robot_commands rhythm_*). .env RHYTHM_COMMANDS_ENABLED
     nav_poll_s: float = 2.0             # 대시보드 명령 가져오기 주기 (별도 스레드)
     nav_lost_alert_s: float = 420.0     # 지도 마커를 이만큼(7분) 못 보면 멈춤 + "길 잃음" 알람 (A 결정 2026-12-02, .env NAV_LOST_ALERT_S)
@@ -323,6 +327,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         nav_home_map=Path(env.get("NAV_HOME_MAP") or data_dir / "home_map.yaml"),
         nav_app_enabled=_bool(env.get("NAV_APP_ENABLED"), default=True),
         rhythm_commands_enabled=_bool(env.get("RHYTHM_COMMANDS_ENABLED"), default=True),
+        nav_watch_enabled=_bool(env.get("NAV_WATCH_ENABLED"), default=True),
         nav_lost_alert_s=_float(env.get("NAV_LOST_ALERT_S"), 420.0),
         model_dir=model_dir,
         pose_hef=pose_hef,

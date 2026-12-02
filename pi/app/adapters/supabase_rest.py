@@ -78,8 +78,8 @@ class SupabaseRest:
         self._call("POST", "/rest/v1/rpc/set_robot_rooms", json={"p_rooms": rooms})
 
     def fetch_settings(self) -> dict:
-        s = self._call("GET", "/rest/v1/settings",
-                       params={"select": "target_bpm,target_db,follow_limit_cm", "id": "eq.1"}).json()
+        # 열 전체: 새 설정 열(008 watch_after_arrival 등)이 아직 없는 DB에서도 실패하지 않게
+        s = self._call("GET", "/rest/v1/settings", params={"select": "*", "id": "eq.1"}).json()
         times = self._call("GET", "/rest/v1/medication_schedule",
                            params={"select": "time_of_day", "enabled": "eq.true",
                                    "order": "time_of_day"}).json()
