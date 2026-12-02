@@ -35,7 +35,6 @@
 |---|---|---|---|
 | ESP32 포트 2(IIC1) 핀 순서·VCC 전압 | 멀티미터 확인 예정. 2026-12-03: ToF는 포트 2(버스 1), MP3가 포트 1로 정리 (pinmap) | C | VL53L1X 배선 |
 | ESP32 포트 3 핀 순서·VCC 전압 | 실측(2026-11-26, B): 1=GPIO32, 2=GPIO33, 3=GND, 4=5.08V (관찰 방향 기준 임시 번호, [기록](validation/2026-11-26-mechdog-port-validation.md)). 2026-11-28 키트 터치 센서를 포트 3에 연결해 IO33 터치 복약 확인 동작 확인 ([기록](validation/2026-11-28-esp32-serial-reconnection-validation.md) 4-6). 남은 것: 공식 핀맵·커넥터 방향 (레이저는 내부 포트 IO23으로 옮김, D-002) | D | 터치 |
-| 터치 짧은 톡 의미 충돌 | `esp32/mainboard.py`(C)는 톡 = 박자 보행 시작/정지, `esp32/services/touch.py`(D)는 톡 = 복약 확인·3초 = SOS. 같은 센서(IO33) → 하나로 합칠 때 규칙 합의 필요 | C·D | F1·F2·F3 |
 | 터치 최소 시간 `TOUCH_MIN_TAP_MS` | 잠정 80ms. 실측(2026-11-26, D): 1차 정상 톡 100ms 이상·스침 53ms, 2차 무시된 접촉 19~72ms(7번). 60~72ms가 의도한 톡인지 → 어르신 사용 테스트로 재확인 | D | F1 오인식·누락 |
 | ESP32 내부 포트 나머지 핀 용도 | 레이저는 IO23 확정(D-002). 3.62V 핀 1개는 용도 미확인 → 다른 장치 연결 전 확인 | C·B | 내부 포트 |
 | ESP32 내장 Wi-Fi 사용 가능 여부 | `import network` 테스트 예정 | D | Pi 꺼짐 시 알림 경로 |
@@ -102,5 +101,4 @@
 | ESP32 USB 분리 시 Pi 앱 종료 | 2026-11-28 실기기 확인: USB 분리·MechDog 전원 끔 → `esp32_serial.read_message()`의 `SerialException`이 `pi/main.py`에서 처리되지 않아 앱 종료 (재현 2회). 기대: 앱 유지 + `esp32_ok=false` 보고 + 재연결. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 5-1·6-1 | B | 대시보드 연결 표시, Pi 기능 전체 |
 | MechDog 충전 감지 | 2026-11-28 실기기 확인: 충전기 연결해도 `mode=idle`·잔량 숫자 유지 → #40 "충전 중" 표시 안 됨. 8900mV 기준 미달 추정(mV 미측정). 배터리 %가 2초 사이 10%p 이상 흔들림. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 4-3·6-2. **2026-11-30 (D)**: % 흔들림은 중앙값·히스테리시스로 수정(실기기 재확인 필요). 충전은 전압으로만 추정 중이라 근본적으로 불확실 → **필요한 데이터**: ① 충전기 연결 시·분리 시·만충 시 `status.dog_battery_mv` 실측 (진단 필드 추가함), ② 충전 회로의 충전 상태 신호(충전 IC STAT 핀 또는 충전 단자 전압 감지)를 읽을 수 있는지 Hiwonder 회로도·위키 확인, ③ 가능하면 `status.dog_charging`(bool) 별도 필드 + `robot_status` 열 (serial·DB·Pi 함께 변경, B와 합의). 그 전까지 대시보드는 "충전 중 (외부 전원 감지)"로만 표시 | D | 대시보드 충전·배터리 표시, `battery_low` |
 | F4 안내 MP3 문구·번호 | 정할 것: 파일 번호(`F4_GUIDE_TRACK_*`), 문구, 횟수·발성 대기·쉬기 시간, 안내 음성 길이(`F4_GUIDE_PROMPT_S`, 마이크 무시 구간), 시작 트리거(음성·대시보드·터치). 성공·재시도 문구는 측정형(보류)에서만. 목록: [dashboard/progress.md](../dashboard/progress.md) 2026-11-30 절 | B·C·D | F4 |
-| 리듬 큐잉 고정 박자 | 대시보드 박자 조절 제거 (2026-11-30). 고정값 미정: `esp32/mainboard.py` `RHYTHM_BPM=50`, `esp32/config.py` `BPM_DEFAULT=96`, DB `settings.target_bpm` 기본 96·CHECK 80~110, Pi `sm.walk` 80~110. 50이면 DB·Pi 범위와 충돌. 음성 "출발"은 `target_bpm`을 쓰기로 함(D-015) → 확정되면 `dashboard/static/js/model.js` `RHYTHM_FIXED_BPM`과 로봇 값을 같게 | C (+D) | F3 |
 | 복약 OFF 경계 상황 | ① 알림 중(pending)인 복약을 OFF로 바꿔도 그 회차는 30분 뒤 미확인이 될 수 있음 (ESP32가 진행 중 대기를 유지). ② Pi가 부팅 때 인터넷이 없어 설정을 못 받으면 ESP32는 기본 시각(`MED_TIMES_DEFAULT` 4개)으로 알림 → 대시보드에서 OFF여도 울릴 수 있음. 동작 방식 결정 필요 | D (+B) | F1 |

@@ -2,7 +2,7 @@
 
 // ── 팀 설계 값 (db/migrations 001 CHECK, esp32/config.py, docs/db.md) ──
 export const LIMITS = {
-  BPM_MIN: 80, BPM_MAX: 110,                // settings.target_bpm, esp32 BPM_MIN/MAX
+  BPM_MIN: 50, BPM_MAX: 110,                // settings.target_bpm, esp32 BPM_MIN/MAX (D-023)
   FOLLOW_MIN: 50, FOLLOW_MAX: 300,          // settings.follow_limit_cm
   DB_MIN: 50, DB_MAX: 90,                   // settings.target_db
   DOSES_MIN: 1, DOSES_MAX: 8,               // medication_schedule 트리거
@@ -16,9 +16,8 @@ export const DELAY_MS = 60_000;             // 발생→도착이 이보다 늦�
 export const ALERTS_SHOWN = 5;              // 메인 화면 알람 카드·기록 표에 기본으로 보이는 개수 (나머지는 펼쳐 보기)
 
 // ── F3 리듬 큐잉: 박자는 대시보드에서 조절하지 않는다 (2026-11-30 팀 요청) ──
-// 고정 박자 값은 팀 확정 전 (esp32/mainboard.py RHYTHM_BPM=50, esp32/config.py·DB 기본 96, DB·Pi 허용 80~110이 서로 다름).
-// 확정되면 이 값 하나만 바꾸면 화면에 표시된다. null = 미정 → "로봇에 고정된 박자"로만 표시.
-export const RHYTHM_FIXED_BPM = null;
+// 고정 박자 50 BPM (D-023, 2026-12-03: mainboard.py RHYTHM_BPM=50. ESP32·Pi·DB 기본값과 같음, 허용 50~110).
+export const RHYTHM_FIXED_BPM = 50;
 
 // ── F4 발성 훈련 ── 지금은 측정 없는 음성 안내형 (D-016). 측정형을 되살리면 mode만 "measure"로.
 //   measure일 때만: 목표 dB 설정·7일 dB 그래프·목표 달성 표시를 켠다. 목표 기준(dB·유지 시간·횟수)은 팀 협의 전.

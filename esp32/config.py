@@ -86,9 +86,9 @@ MED_BEEP_PAUSE_MS = 300       # "삐빅"과 "삐빅" 사이 쉼
 MED_BEEP_REPEAT_MS = 60 * 1000   # 확인할 때까지 이 간격으로 다시 울림. None이면 처음 1번만
 
 # ── F3 박자 보행 ──
-BPM_MIN = 80
+BPM_MIN = 50                # D-023: 50~110, 기본 50 (mainboard.py에서 실기기로 맞춘 값)
 BPM_MAX = 110
-BPM_DEFAULT = 96
+BPM_DEFAULT = 50
 FOLLOW_LIMIT_CM_DEFAULT = 150   # 뒤 사람이 이보다 멀면(또는 안 보이면) 놓침. Pi settings.follow_limit_cm로 덮어씀
 FOLLOW_FOUND_CONFIRM_MS = 700   # 사람이 이만큼 이어서 보이면 출발·다시 출발 (mainboard.py 실기기 값)
 FOLLOW_LOST_CONFIRM_MS = 1000   # 걷다가 이만큼 안 보이면 멈춰 기다림 (stop_count)

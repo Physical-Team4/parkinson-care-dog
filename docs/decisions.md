@@ -259,6 +259,17 @@
 - 눈 색 대신 부저를 쓴 이유: 눈은 터치·복약 표시가 이미 쓰고 있어 겹친다.
 - 조건: `VOICE_COMMANDS_ENABLED=true`일 때만 (음성 명령 전체 스위치, 기본 꺼짐).
 
+## D-023 터치 짧은 톡 = 복약 확인, 리듬 큐잉 기본 박자 50 BPM (확정, 2026-12-03)
+- 작성: C (결정). todo "터치 짧은 톡 의미 충돌"·"리듬 큐잉 고정 박자" 해결.
+- **터치 짧은 톡 = 복약 확인** (D의 `esp32/services/touch.py` 그대로, 3초 = SOS도 그대로). 리듬 큐잉은 터치로 시작·정지하지 않는다.
+  시작·정지는 음성 "출발"·"멈춰"(Pi), 대시보드 보행 버튼(`robot_commands`), 단독 실행 `mainboard.py`는 앱(BLE).
+  `mainboard.py`의 터치 시작/정지는 `TOUCH_STARTS_RHYTHM = False`로 끔 (단독 시험에서만 켤 수 있음).
+- **리듬 큐잉 기본 박자 50 BPM** (`mainboard.py` `RHYTHM_BPM = 50`이 실기기에서 맞춘 값). 허용 범위 80~110 → **50~110**.
+  - DB `settings.target_bpm` 기본 50·CHECK 50~110 (`db/migrations/009_bpm_50.sql`), Pi `sm.BPM_MIN` 50, ESP32 `BPM_MIN`·`BPM_DEFAULT` 50,
+    대시보드 `LIMITS.BPM_MIN` 50·`RHYTHM_FIXED_BPM` 50. 대시보드에서 박자 조절은 하지 않는다 (2026-11-30 그대로).
+  - 음성 "출발"·대시보드 시작은 `settings.target_bpm`을 보낸다 (D-015) → 009 적용 때 공유 행도 50으로 바꾼다.
+- 이유: C 결정 — 단독 실행 `mainboard.py`에서 써 온 박자(50)를 팀 기본값으로. 50~110으로 넓혀 나중에 올릴 여지는 남김.
+
 ## DB 적용 기록
 Supabase에 마이그레이션을 적용하면 여기에 남긴다.
 
