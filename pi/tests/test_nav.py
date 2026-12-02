@@ -390,6 +390,28 @@ def test_pi_avoids_at_30cm_before_esp32_stop():
     assert b.step([], 2.4).info.get("search") == "scan"                    # 제자리 회전 중엔 안 함
 
 
+def test_lost_just_before_arrival_counts_as_arrived():
+    """도착 크기의 85% 이상에서 놓치면 (가까워 화면 밖으로 나감) 뒤로·비켜 가기·둘러보기 대신 도착.
+    실기기 2026-12-02: 178·183·200px에서 놓친 뒤 수 분 헤맴."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=12, detour_s=8, search_turn_deg=30, search_s=47,
+                              explore_walk_s=15, block_cm=48, blind_s=12, near_done=0.85)
+    a = MarkerApproach(cfg, 2)
+    a.step([mk(cx=0.52, side=183, mid=2)], 0.0)
+    a.on_ack(51.0, 0.1)
+    assert a.step([], 1.0).action == "hold"                     # lost_s 동안은 기다림 (다시 보일 수 있음)
+    s = a.step([], 1.7)
+    assert s.action == "done" and s.info["id"] == 2 and s.info.get("near_lost")
+    b = MarkerApproach(cfg, 2)                                  # 아직 멀면(160px < 170) 예전처럼 앞으로 더 걷기
+    b.step([mk(cx=0.52, side=160, mid=2)], 0.0)
+    b.on_ack(51.0, 0.1)
+    assert "blind_s" in b.step([], 1.7).info
+    c = MarkerApproach(dataclasses.replace(cfg, near_done=0.0), 2)   # 끄면 예전 그대로
+    c.step([mk(cx=0.52, side=183, mid=2)], 0.0)
+    c.on_ack(51.0, 0.1)
+    assert c.step([], 1.7).action != "done"
+
+
 def test_still_hidden_after_detour_detours_again_same_side():
     """비켜 간 뒤 마커 쪽으로 18초 둘러봐도 없으면 (아직 물체 뒤) 같은 쪽으로 한 번 더 비켜 간다. 최대 2번."""
     import dataclasses
