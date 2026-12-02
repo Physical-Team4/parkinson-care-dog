@@ -93,6 +93,7 @@ FOLLOW_FOUND_CONFIRM_MS = 700   # 사람이 이만큼 이어서 보이면 출발
 FOLLOW_LOST_CONFIRM_MS = 1000   # 걷다가 이만큼 안 보이면 멈춰 기다림 (stop_count)
 FOLLOW_LOST_END_MS = 10000      # 이만큼 계속 안 보이면 보행 끝 (gait_end)
 LASER_BLINK_MS = 100        # 박자마다 켜지는 시간
+LASER_GUARD_MS = 100        # 이 간격으로 레이저 꺼짐을 다시 확인 (보드 펌웨어가 IO23을 켜는 문제, drivers/laser.py)
 
 # ── F3 보행 (services/gait.py). 실기기 테스트 값 ──
 GAIT_SPEED = 25             # move() 첫 번째 값 (보폭)
