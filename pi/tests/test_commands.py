@@ -26,7 +26,7 @@ def utt(t=1.0, seconds=0.5):
 
 def test_documented_commands():
     assert COMMANDS == {"출발": "walk", "걷자": "walk", "멈춰": "stop", "멈춰 주세요": "stop",
-                        "도와줘": "sos", "잘게": "sleep"}
+                        "도와줘": "sos", "도와줘 도와줘": "sos", "잘게": "sleep"}
 
 
 @pytest.mark.parametrize("text,command", [("출발", "walk"), ("걷자", "walk"), ("멈춰", "stop"),

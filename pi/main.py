@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timezone
 
 from pi.app.adapters import mock
 from pi.app.config import Settings, load_settings
@@ -22,6 +23,7 @@ from pi.app.services.power import BatteryPolicy, PowerGuard
 from pi.app.services.settings_sync import SettingsSync
 from pi.app.services.sync import SyncService
 from pi.app.views import serial_messages as sm
+from pi.app.views.api_schemas import AlertReport
 
 log = logging.getLogger("pd-dog")
 
@@ -98,7 +100,7 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
             if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부). 잘게 → 비전
-                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav, guide)
+                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav, guide, ctrl.sync.submit)
             now = time.monotonic()
             if now - last_power >= settings.power_check_interval_s:
                 last_power = now
@@ -191,7 +193,7 @@ def tick_nav(nav, vision, ctrl, pi_power: PiPowerCache, now: float) -> None:
         vision.nav_markers = nav.active
 
 
-def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None) -> int:
+def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None, submit=None) -> int:
     """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보내고, sleep(잘게)은 비전 취침 선언. 처리한 개수.
     이동 중(M6)에는 "출발"(walk)을 보내지 않는다 (팀 합의 2026-12-02). "멈춰"는 항상 보낸다 (이동도 멈춤)."""
     sent = 0
@@ -203,6 +205,14 @@ def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None)
             nav.cancel(f"음성 '{action.word}'")   # ESP32 stop이 이동도 멈춤 → Pi도 nav_move를 그만 보냄
         if action.kind == "stop" and guide is not None:
             guide.stop(f"음성 '{action.word}'")
+        if action.kind == "sos":       # "도와줘" 두 번 → 위급 알람 (대기열: 인터넷이 끊겨도 나중에 감)
+            if submit is None:
+                log.warning("음성 '%s' → 알람 못 보냄 (대기열 없음)", action.word)
+                continue
+            submit(AlertReport("voice", datetime.now(timezone.utc), detail={"word": action.word}).to_op())
+            log.warning("음성 '%s' → 위급 알람 voice", action.word)
+            sent += 1
+            continue
         if action.kind == "sleep":
             if vision is None:
                 log.warning("음성 '%s' → 취침 선언 못 함: 비전 꺼짐", action.word)
