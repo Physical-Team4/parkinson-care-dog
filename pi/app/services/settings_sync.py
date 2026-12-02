@@ -44,6 +44,12 @@ class SettingsSync:
         self._last_clock: float | None = None
         self._resend = True                # 처음, 또는 ESP32가 끊겼다 다시 옴
 
+    @property
+    def target_bpm(self) -> int | None:
+        """마지막으로 받은 목표 박자 (대시보드 보행 시작에 씀, 네트워크 없이). 모르면 None."""
+        bpm = (self._sent or {}).get("bpm")
+        return bpm if isinstance(bpm, int) and not isinstance(bpm, bool) else None
+
     def tick(self, now_s: float, esp32_ok: bool) -> None:
         if not esp32_ok:
             self._resend = True            # 보드가 재부팅되면 설정·시계를 잊는다

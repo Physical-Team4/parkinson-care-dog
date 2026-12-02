@@ -9,6 +9,7 @@ import time
 
 from pi.app.adapters import mock
 from pi.app.config import Settings, load_settings
+from pi.app.controllers.command_controller import CommandWorker, build_rhythm
 from pi.app.controllers.nav_controller import build_nav
 from pi.app.controllers.robot_controller import RobotController
 from pi.app.controllers.vision_controller import build_vision
@@ -57,7 +58,12 @@ def build(settings: Settings):
                            settings.pi_battery_shutdown_pct, settings.pi_shutdown_confirm_checks,
                            settings.pi_shutdown_on_power_loss)
     guard = PowerGuard(power, esp32, sync, host, policy, ctrl.next_id)
-    nav = build_nav(settings, remote, sync.submit, esp32.send, ctrl.next_id)   # 대시보드 이동 (A, M6). 끄면 None
+    # 대시보드 명령 (robot_commands): 이동(M6)·리듬 보행. 명령 주고받기 스레드 하나를 같이 쓴다 (A)
+    commands = CommandWorker(remote, settings.nav_poll_s, kinds=[])
+    nav = build_nav(settings, remote, sync.submit, esp32.send, ctrl.next_id, worker=commands)   # 끄면 None
+    rhythm = build_rhythm(settings, commands, esp32.send, ctrl.next_id, lambda: settings_sync.target_bpm,
+                          nav.cancel if nav is not None else None)
+    ctrl.commands, ctrl.nav, ctrl.rhythm = commands, nav, rhythm
     vision = build_vision(settings, sync, remote, settings.mock_hardware, nav=nav is not None)   # 못 쓰면 None
     return esp32, ctrl, guard, settings_sync, vision, nav
 
@@ -70,6 +76,10 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
         vision.start()
     if nav is not None:
         nav.start()
+    rhythm = getattr(ctrl, "rhythm", None)
+    commands = getattr(ctrl, "commands", None)
+    if commands is not None:
+        commands.start()
     pi_power = PiPowerCache(ctrl.power)
     if voice is not None:
         try:
@@ -106,14 +116,21 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
                 ctrl.handle_esp32_message(msg)
                 if nav is not None and msg.get("t") == sm.ACK:   # 이동 nav_move의 응답 (front_cm·거절) (A)
                     nav.on_ack(msg, time.monotonic())
+                if rhythm is not None and msg.get("t") == sm.ACK:   # 대시보드 보행 시작·정지 응답 (A)
+                    rhythm.on_ack(msg)
             if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
                 vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())
             if nav is not None:      # 대시보드 이동 명령 처리 + 이동 중 nav_move (A, M6)
                 tick_nav(nav, vision, ctrl, pi_power, time.monotonic())
+            if rhythm is not None and not rhythm.idle:   # 대시보드 보행 시작·정지 (A)
+                now2 = time.monotonic()
+                rhythm.tick(now2, robot_view(ctrl, pi_power, vision, now2), nav is not None and nav.active)
             # TODO(B): 음성 복약 확인 (ctrl.medication + sm.med_ack), "도와줘" 연결은 담당자 협의 후
     finally:
         if nav is not None:
             nav.close()             # 이동 중이면 nav_stop + 결과 app_stopped
+        if commands is not None:
+            commands.stop()         # 남은 명령 결과 기록
         if voice is not None:
             voice.stop()
         if vision is not None:
@@ -140,15 +157,19 @@ class PiPowerCache:
         return self.pct, self.charging
 
 
+def robot_view(ctrl, pi_power: PiPowerCache, vision, now: float) -> RobotView:
+    pct, charging = pi_power.read(now)
+    return RobotView(esp32_ok=ctrl.esp32_ok(now), mode=ctrl.esp32_mode(now),
+                     tipped=bool(ctrl.esp32_field("robot_tipped", now)), pi_battery_pct=pct, pi_charging=charging,
+                     camera_ok=vision is not None and vision.worker.alive)
+
+
 def tick_nav(nav, vision, ctrl, pi_power: PiPowerCache, now: float) -> None:
     if nav.idle:                     # 대부분의 시간: 할 일 없음 (루프를 가볍게)
         if vision is not None:
             vision.nav_markers = False
         return
-    pct, charging = pi_power.read(now)
-    robot = RobotView(esp32_ok=ctrl.esp32_ok(now), mode=ctrl.esp32_mode(now),
-                      tipped=bool(ctrl.esp32_field("robot_tipped", now)), pi_battery_pct=pct, pi_charging=charging,
-                      camera_ok=vision is not None and vision.worker.alive)
+    robot = robot_view(ctrl, pi_power, vision, now)
     markers = vision.markers_for_nav(now) if vision is not None else []
     nav.tick(now, robot, markers, vision.fall_alarm_count if vision is not None else 0)
     if vision is not None:

@@ -392,7 +392,7 @@ footer{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 0 24px}
       <div class="subbox">
         <div class="fhead" style="gap:6px"><b style="font-size:14px">🐕 로봇 보행 (리듬 큐잉)</b><span class="badge info" id="rhythmBadge">-</span></div>
         <div class="muted">박자 <b id="targetBpm">-</b> · 따라오기 한도 <b id="targetFollow">-</b>cm <a href="/settings">(설정에서 변경)</a> · 로봇 지금: <b id="robotWalk">-</b></div>
-        <div class="muted">박자는 대시보드에서 바꾸지 않아요 (팀에서 정한 고정 박자). 박자음 크기(볼륨)는 로봇 설정을 그대로 써요. 시작·정지는 머리 터치, "출발"·"멈춰" 음성, 이 화면 버튼으로 해요.</div>
+        <div class="muted">박자는 대시보드에서 바꾸지 않아요 (팀에서 정한 고정 박자). 박자음 크기(볼륨)는 로봇 설정을 그대로 써요. 시작·정지는 이 화면 버튼이나 "출발"·"멈춰" 음성(로봇에서 켜져 있을 때)으로 해요. 머리 터치는 위급 신고·복약 확인용이에요.</div>
         <label class="check"><input type="checkbox" id="rhythmSafe"> 환자 곁에 보호자가 있고, 주변에 걸려 넘어질 물건이 없어요</label>
         <div class="row"><button id="rhythmStart" class="btn-main">▶ 로봇 보행 시작</button><button id="rhythmStop">■ 정지</button></div>
         <div class="result info" id="rhythmResult" aria-live="polite">-</div>
@@ -793,7 +793,7 @@ async function loadSettings(){
   settings = s;
   $("followMax").textContent = s.follow_limit_cm;
   // 박자는 대시보드에서 조절하지 않음 → 팀이 정한 고정값만 표시 (미정이면 "로봇 고정 박자")
-  $("targetBpm").textContent = M.RHYTHM_FIXED_BPM ? `${M.RHYTHM_FIXED_BPM}보/분 (고정)` : "로봇에 고정 (값 팀 확정 전)";
+  $("targetBpm").textContent = M.RHYTHM_FIXED_BPM ? `${M.RHYTHM_FIXED_BPM}보/분 (고정)` : s.target_bpm ? `${s.target_bpm}보/분 (고정)` : "로봇에 고정 (값 팀 확정 전)";
   $("targetFollow").textContent = s.follow_limit_cm;
   renderVoice();
   updateRhythm();
@@ -1036,12 +1036,13 @@ async function sendRhythm(cmd){
   rhythmBusy = true; updateRhythm();
   rhythmResult(cmd === "start" ? "로봇에 보행 시작을 보내는 중…" : "로봇에 정지를 보내는 중…", "info");
   let r;
-  try{ r = await store.sendRhythmCommand(cmd, {bpm: M.RHYTHM_FIXED_BPM}); }
+  try{ r = await store.sendRhythmCommand(cmd); }      // 박자는 로봇이 설정 target_bpm을 씀
   catch(e){ r = {ok: false, error: M.isNetworkError(e) ? "network" : "rejected"}; }
   rhythmBusy = false;
   $("rhythmResult").dataset.sticky = "1";
   setTimeout(() => { delete $("rhythmResult").dataset.sticky; updateRhythm(); }, 6000);
-  if (r.ok) rhythmResult(cmd === "start" ? `✓ 전달 성공 — 로봇이 고정 박자${M.RHYTHM_FIXED_BPM ? ` ${M.RHYTHM_FIXED_BPM}보/분` : ""}로 보행을 시작해요.` : "✓ 전달 성공 — 로봇이 멈춰요.", "ok");
+  const bpmText = M.RHYTHM_FIXED_BPM || settings?.target_bpm;
+  if (r.ok) rhythmResult(cmd === "start" ? `✓ 전달 성공 — 로봇이 고정 박자${bpmText ? ` ${bpmText}보/분` : ""}로 보행을 시작해요. 뒤에 사람이 보이면 걷기 시작해요.` : "✓ 전달 성공 — 로봇이 멈춰요.", "ok");
   else rhythmResult("✗ 전달 실패 — " + (M.COMMAND_ERROR[r.error] || r.error), "err");
   updateRhythm();
   refreshRobot();

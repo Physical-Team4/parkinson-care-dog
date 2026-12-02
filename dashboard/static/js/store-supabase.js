@@ -23,8 +23,8 @@ function conflictIfEmpty(rows){
 export class SupabaseStore {
   constructor(cfg){
     this.mode = "supabase";
-    // 명령 통로 robot_commands (db 007): 로봇 이동(nav)만 Pi가 처리. 리듬·발성 안내는 Pi 처리 전이라 미연동 유지
-    this.capabilities = {demo: false, rhythmCommands: false, voiceGuideCommands: false, navCommands: true};
+    // 명령 통로 robot_commands (db 007): 로봇 이동(nav)·리듬 보행(rhythm)을 Pi가 처리. 발성 안내는 Pi 처리 전이라 미연동
+    this.capabilities = {demo: false, rhythmCommands: true, voiceGuideCommands: false, navCommands: true};
     this.sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
       auth: {persistSession: true, autoRefreshToken: true},
       global: {fetch: fetchWithTimeout},
@@ -148,6 +148,10 @@ export class SupabaseStore {
   async sendNavCommand(cmd, {target = null} = {}){
     const kind = cmd === "go" ? "nav_go" : cmd === "stop" ? "nav_stop" : null;
     if (!kind) return {ok: false, error: "rejected"};
+    return this._requestCommand(kind, target, row => row.status !== "pending");   // 이동은 sent(시작)면 성공
+  }
+  /** rpc request_robot_command → 행 상태를 1초마다 확인. doneWhen(row)이면 끝. 반환 {ok, id?, error?, row?} */
+  async _requestCommand(kind, target, doneWhen){
     let id;
     try{ id = await this._q(this.sb.rpc("request_robot_command", {p_kind: kind, p_target: target})); }
     catch(e){
@@ -157,11 +161,11 @@ export class SupabaseStore {
       if (/bad_/.test(m)) return {ok: false, error: "rejected"};
       return {ok: false, error: /fetch|network|timeout/i.test(m) ? "network" : "rejected"};
     }
-    for (let i = 0; i < 16; i++){
+    for (let i = 0; i < 20; i++){
       await new Promise(r => setTimeout(r, 1000));
       let row;
       try{ row = await this.navCommand(id); }catch(e){ continue; }
-      if (!row || row.status === "pending") continue;
+      if (!row || !doneWhen(row)) continue;
       if (row.status === "expired") return {ok: false, id, error: "expired", row};
       if (row.status === "failed") return {ok: false, id, error: row.error || "rejected", row};
       return {ok: true, id, row};                    // sent(이동 시작) 또는 done
@@ -169,7 +173,12 @@ export class SupabaseStore {
     return {ok: false, id, error: "timeout"};
   }
 
-  // ── 리듬 큐잉 원격 명령: 통로 미연동 (실제로 보낸 것처럼 꾸미지 않음) ──
-  async sendRhythmCommand(){ return {ok: false, error: "not_connected"}; }
+  // ── 리듬 큐잉 원격 명령 (robot_commands rhythm_*): 박자는 로봇이 설정 target_bpm을 씀 (bpm 인자는 보내지 않음) ──
+  /** ESP32가 받았는지(done/failed)까지 기다린다 (Pi 2초 조회 + ESP32 응답, 보통 2~4초) */
+  async sendRhythmCommand(cmd){
+    const kind = cmd === "start" ? "rhythm_start" : cmd === "stop" ? "rhythm_stop" : null;
+    if (!kind) return {ok: false, error: "rejected"};
+    return this._requestCommand(kind, null, row => ["done", "failed", "expired"].includes(row.status));
+  }
   async sendVoiceGuideCommand(){ return {ok: false, error: "not_connected"}; }
 }
