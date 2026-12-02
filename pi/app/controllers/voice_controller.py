@@ -58,7 +58,8 @@ class VoiceCommandController:
         self.mic.start()
         self._thread = threading.Thread(target=self._run, name="voice-commands", daemon=True)
         self._thread.start()
-        log.info("음성 명령 연결 켬: 출발/걷자 → walk, 멈춰/멈춰 주세요 → stop (나머지는 로그만)")
+        log.info("음성 명령 연결 켬: 출발/걷자 → walk, 멈춰/멈춰 주세요 → stop, 잘게 → 취침 선언(취침 시간대만), "
+                 "도와줘는 로그만")
 
     def step(self) -> None:
         """마이크 한 덩어리 처리 (스레드 루프 한 번, 테스트에서 직접 부름)."""
@@ -116,7 +117,16 @@ def build_voice(settings: Any, remote: RemoteStore, *,
         return None
     from pi.app.services.voice.vad import VadConfig
     seg = SpeechSegmenter(model, VadConfig.from_settings(settings))
-    return VoiceCommandController(mic, seg, CommandRecognizer(recognizer), VoiceCommandActions(SettingsBpm(remote)))
+    return VoiceCommandController(mic, seg, CommandRecognizer(recognizer),
+                                  VoiceCommandActions(SettingsBpm(remote), sleep_window(settings)))
+
+
+def sleep_window(settings: Any, local_time: Callable[[], Any] | None = None) -> Callable[[], bool]:
+    """"잘게"를 받을 수 있는 때 = 취침 시간대(SLEEP_HOURS) 안. 미설정이면 항상 False (A, 2026-12-02)."""
+    from pi.app.services.vision.monitor import _local_time, in_hours
+    hours = settings.sleep_hours
+    clock = local_time or _local_time
+    return lambda: hours is not None and in_hours(clock(), hours)
 
 
 def _real_parts(settings: Any) -> tuple[Microphone, Any, Any]:

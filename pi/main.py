@@ -73,8 +73,8 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
             voice = None
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
-            if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부)
-                send_voice_actions(voice, esp32, ctrl.next_id)
+            if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부). 잘게 → 비전
+                send_voice_actions(voice, esp32, ctrl.next_id, vision)
             now = time.monotonic()
             if now - last_power >= settings.power_check_interval_s:
                 last_power = now
@@ -100,7 +100,7 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
                 ctrl.handle_esp32_message(msg)
             if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
                 vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())
-            # TODO(B): 음성 복약 확인 (ctrl.medication + sm.med_ack), "도와줘"·"잘게" 연결은 담당자 협의 후
+            # TODO(B): 음성 복약 확인 (ctrl.medication + sm.med_ack), "도와줘" 연결은 담당자 협의 후
     finally:
         if voice is not None:
             voice.stop()
@@ -109,10 +109,18 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
         esp32.close()
 
 
-def send_voice_actions(voice, esp32, next_id) -> int:
-    """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보낸다. 보낸 개수."""
+def send_voice_actions(voice, esp32, next_id, vision=None) -> int:
+    """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보내고, sleep(잘게)은 비전 취침 선언. 처리한 개수."""
     sent = 0
     for action in voice.drain():
+        if action.kind == "sleep":
+            if vision is None:
+                log.warning("음성 '%s' → 취침 선언 못 함: 비전 꺼짐", action.word)
+                continue
+            vision.set_sleep_mode(True, time.monotonic())
+            log.info("음성 '%s' → 취침 선언", action.word)
+            sent += 1
+            continue
         if not esp32.connected:
             log.warning("음성 '%s' → %s 못 보냄: ESP32 연결 없음", action.word, action.kind)
             continue

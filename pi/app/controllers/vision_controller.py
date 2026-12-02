@@ -118,6 +118,10 @@ class VisionController:
     def stop(self) -> None:
         self.worker.stop()
 
+    def set_sleep_mode(self, on: bool, now_s: float) -> None:
+        """취침 선언·해제 (음성 "잘게" 등). 메인 루프에서만 부른다 (monitor는 메인 스레드 전용)."""
+        self.monitor.set_sleep_mode(on, now_s)
+
     def tick(self, now_s: float, robot_mode: str | None, esp32_ok: bool) -> int:
         """쌓인 인식 결과를 판정하고, 때가 되면 자세를 보낸다. 반환: 이번에 판정한 프레임 수."""
         n = 0
@@ -136,6 +140,11 @@ class VisionController:
             self._last_pose_s = now_s
             self.sync.send_now(self.remote.broadcast, self.pose_topic, "pose", self.last_pose.to_json())
         return n
+
+
+def frame_interval_s(max_fps: float | None) -> float:
+    """VISION_MAX_FPS → 프레임 사이 최소 간격(초). 0·None이면 제한 없음."""
+    return 1.0 / max_fps if max_fps and max_fps > 0 else 0.0
 
 
 def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware: bool) -> VisionController | None:
@@ -172,7 +181,7 @@ def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware
         log.exception("카메라·포즈 모델을 열지 못함 → 비전 끔 (앱은 계속)")
         return None
     worker = VisionWorker(camera, estimator, markers, lambda: monitor.wants_markers,
-                          min_interval_s=0.1 if mock_hardware else 0.0)
+                          min_interval_s=0.1 if mock_hardware else frame_interval_s(settings.vision_max_fps))
     log.info("비전 켬: %s", "mock" if mock_hardware else settings.pose_hef.name)
     return VisionController(worker, monitor, sync, remote, settings.pose_topic, settings.pose_interval_s,
                             settings.pose_broadcast)
