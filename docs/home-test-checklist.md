@@ -223,7 +223,14 @@ mpremote connect <PORT> resume run esp32/m0/sonar_imu_test.py
 ---
 
 ## 6. (X1200 장착 후) 부하 테스트
-- [ ] Pi: `bench_pose --seconds 1200` 동안 X1200 잔량 변화 ___ % / 20분, throttled ___
+X1200 충전기를 뽑고, MechDog·Pi 앱은 끈 채로 (카메라·마이크를 같이 쓰면 안 됨):
+```bash
+python -m pi.scripts.load_test --minutes 20          # pose(Hailo) + 마커(매 프레임) + 마이크·VAD 동시 (D-018: 인식은 PC)
+python -m pi.scripts.load_test --minutes 20 --asr    # + 발화마다 인식 (PC STT 서버 켜 두기)
+```
+가끔 카메라 앞에 서고, 마커를 보여 주고, 말을 건다. 30초마다 FPS·CPU·온도·throttled·잔량이 나오고, 끝에 이 절에 붙일 줄이 나온다.
+- [ ] 동시 부하 (load_test): ___
+- [ ] Pi: `bench_pose --seconds 1200` 동안 X1200 잔량 변화 ___ % / 20분, throttled ___ (pose만, 비교용)
 - [ ] MechDog: 걷기 10분 동안 배터리 변화 ___
 
 ---
