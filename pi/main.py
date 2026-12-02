@@ -12,6 +12,7 @@ from pi.app.config import Settings, load_settings
 from pi.app.controllers.command_controller import CommandWorker, build_rhythm
 from pi.app.controllers.nav_controller import build_nav
 from pi.app.controllers.robot_controller import RobotController
+from pi.app.controllers.voice_guide_controller import build_voice_guide
 from pi.app.controllers.vision_controller import build_vision
 from pi.app.controllers.voice_controller import build_voice
 from pi.app.models.outbox import Outbox
@@ -64,7 +65,10 @@ def build(settings: Settings):
                     watch_enabled=lambda: settings_sync.watch_after_arrival)
     rhythm = build_rhythm(settings, commands, esp32.send, ctrl.next_id, lambda: settings_sync.target_bpm,
                           nav.cancel if nav is not None else None)
-    ctrl.commands, ctrl.nav, ctrl.rhythm = commands, nav, rhythm
+    guide = build_voice_guide(settings, commands, esp32.send, ctrl.next_id)   # F4 발성 안내 (A). 끄면 None
+    if guide is not None:
+        ctrl.mode_override = guide.mode_override   # 안내 중 status·이동·리듬이 "voice"로 봄
+    ctrl.commands, ctrl.nav, ctrl.rhythm, ctrl.guide = commands, nav, rhythm, guide
     vision = build_vision(settings, sync, remote, settings.mock_hardware, nav=nav is not None)   # 못 쓰면 None
     return esp32, ctrl, guard, settings_sync, vision, nav
 
@@ -78,7 +82,10 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
     if nav is not None:
         nav.start()
     rhythm = getattr(ctrl, "rhythm", None)
+    guide = getattr(ctrl, "guide", None)
     commands = getattr(ctrl, "commands", None)
+    if voice is not None and guide is not None:
+        voice.commands.guard = guide.mic_guard     # 안내 음성을 음성 명령으로 잘못 듣지 않게 (D-016)
     if commands is not None:
         commands.start()
     pi_power = PiPowerCache(ctrl.power)
@@ -91,7 +98,7 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
             if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부). 잘게 → 비전
-                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav)
+                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav, guide)
             now = time.monotonic()
             if now - last_power >= settings.power_check_interval_s:
                 last_power = now
@@ -119,10 +126,16 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
                     nav.on_ack(msg, time.monotonic())
                 if rhythm is not None and msg.get("t") == sm.ACK:   # 대시보드 보행 시작·정지 응답 (A)
                     rhythm.on_ack(msg)
+                if guide is not None and msg.get("t") == sm.ACK:    # F4 안내 sound 거절 → 안내 멈춤
+                    guide.on_ack(msg)
             if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
                 vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())
             if nav is not None:      # 대시보드 이동 명령 처리 + 이동 중 nav_move (A, M6)
                 tick_nav(nav, vision, ctrl, pi_power, time.monotonic())
+            if guide is not None and not guide.idle:     # F4 발성 안내 (A)
+                now3 = time.monotonic()
+                guide.tick(now3, ctrl.esp32_ok(now3), ctrl.esp32_raw_mode(now3),
+                           busy=nav is not None and (nav.active or nav.watching))
             if rhythm is not None and not rhythm.idle:   # 대시보드 보행 시작·정지 (A)
                 now2 = time.monotonic()
                 rhythm.tick(now2, robot_view(ctrl, pi_power, vision, now2), nav is not None and nav.active)
@@ -178,7 +191,7 @@ def tick_nav(nav, vision, ctrl, pi_power: PiPowerCache, now: float) -> None:
         vision.nav_markers = nav.active
 
 
-def send_voice_actions(voice, esp32, next_id, vision=None, nav=None) -> int:
+def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None) -> int:
     """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보내고, sleep(잘게)은 비전 취침 선언. 처리한 개수.
     이동 중(M6)에는 "출발"(walk)을 보내지 않는다 (팀 합의 2026-12-02). "멈춰"는 항상 보낸다 (이동도 멈춤)."""
     sent = 0
@@ -188,6 +201,8 @@ def send_voice_actions(voice, esp32, next_id, vision=None, nav=None) -> int:
             continue
         if action.kind == "stop" and nav is not None:
             nav.cancel(f"음성 '{action.word}'")   # ESP32 stop이 이동도 멈춤 → Pi도 nav_move를 그만 보냄
+        if action.kind == "stop" and guide is not None:
+            guide.stop(f"음성 '{action.word}'")
         if action.kind == "sleep":
             if vision is None:
                 log.warning("음성 '%s' → 취침 선언 못 함: 비전 꺼짐", action.word)

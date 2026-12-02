@@ -23,8 +23,8 @@ function conflictIfEmpty(rows){
 export class SupabaseStore {
   constructor(cfg){
     this.mode = "supabase";
-    // 명령 통로 robot_commands (db 007): 로봇 이동(nav)·리듬 보행(rhythm)을 Pi가 처리. 발성 안내는 Pi 처리 전이라 미연동
-    this.capabilities = {demo: false, rhythmCommands: true, voiceGuideCommands: false, navCommands: true};
+    // 명령 통로 robot_commands (db 007): 로봇 이동(nav)·리듬 보행(rhythm)·F4 발성 안내(voice_guide)를 Pi가 처리
+    this.capabilities = {demo: false, rhythmCommands: true, voiceGuideCommands: true, navCommands: true};
     this.sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
       auth: {persistSession: true, autoRefreshToken: true},
       global: {fetch: fetchWithTimeout},
@@ -180,5 +180,10 @@ export class SupabaseStore {
     if (!kind) return {ok: false, error: "rejected"};
     return this._requestCommand(kind, null, row => ["done", "failed", "expired"].includes(row.status));
   }
-  async sendVoiceGuideCommand(){ return {ok: false, error: "not_connected"}; }
+  /** F4 발성 안내 시작·멈춤 (robot_commands voice_guide_*). 시작하면 Pi가 바로 done (안내는 몇 분), 못 하면 failed + 이유 */
+  async sendVoiceGuideCommand(cmd){
+    const kind = cmd === "start" ? "voice_guide_start" : cmd === "stop" ? "voice_guide_stop" : null;
+    if (!kind) return {ok: false, error: "rejected"};
+    return this._requestCommand(kind, null, row => ["done", "failed", "expired"].includes(row.status));
+  }
 }

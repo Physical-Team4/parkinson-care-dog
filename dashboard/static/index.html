@@ -1122,7 +1122,7 @@ function updateVoiceGuide(){
   $("voiceStart").disabled = voiceBusy || !can || !!block || guiding;
   $("voiceStop").disabled = voiceBusy || !can || !guiding;
   if (voiceBusy || $("voiceResult").dataset.sticky) return;
-  if (!can){ voiceResult("대시보드→로봇 명령 통로가 아직 없어요 (팀 합의 대기). 로봇 쪽 안내 기능이 준비되면 여기서 시작할 수 있어요.", "info"); return; }
+  if (!can){ voiceResult("이 데이터 소스에서는 발성 안내를 원격으로 시작할 수 없어요.", "info"); return; }
   voiceResult(guiding ? "로봇이 안내하는 중이에요." : block ? "시작할 수 없어요: " + block : "보낼 준비가 됐어요.", block && !guiding ? "err" : "info");
 }
 async function sendVoiceGuide(cmd){
