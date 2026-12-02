@@ -44,6 +44,13 @@ class Rhythm:
     def start(self, bpm, now=None):
         if self.mode != "idle":       # 이미 보행 중: 세션을 새로 열지 않고 박자만
             return self.set_bpm(bpm, now)
+        if bpm is None or not (config.BPM_MIN <= bpm <= config.BPM_MAX):
+            return False, "bpm range"
+        if not self._following() and self.tof is not None:
+            self.tof.find()           # 부팅 때 못 찾았으면 한 번 더 (2026-12-02 검증 5-1)
+        if not self._following() and config.RHYTHM_REQUIRE_TOF:
+            log("warn: rhythm refused - no tof (person cannot be followed)")
+            return False, "no tof"    # 사람과 상관없이 계속 걷지 않게. Pi는 대시보드 명령에 failed "no tof"
         ok, err = self.set_bpm(bpm, now)
         if not ok:
             return ok, err
