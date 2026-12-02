@@ -71,6 +71,7 @@ SQLite 초안 대비: `pose_latest` 제거(→ Broadcast), `speakers` 제거(→
 | robot_tipped | warning | 5분 | ✓ | 〃 |
 | overheat (≥ 75°C) | warning ⚠️ 임시 | 5분 ⚠️ 임시 | ✓ | 〃 |
 | disconnected (status **30초** 없음, 006) | warning ⚠️ 임시 | 끊김 구간당 1건 (5분 안 재끊김은 합침) | ✓ | pg_cron 10초 |
+| nav_lost (007, 길 잃음: 7분 못 찾음·경로 없음) | warning | 10분 | ✓ | Pi (한 번 이동에 1번) |
 
 ⚠️ 임시값은 `alert_rules.provisional = true`. 확정되면 `update alert_rules ...`만 하면 된다 (마이그레이션 불필요).
 
@@ -81,6 +82,17 @@ SQLite 초안 대비: `pose_latest` 제거(→ Broadcast), `speakers` 제거(→
   다시 연결(status 수신) 뒤 끊기면 새 구간. 5분 안에 끊김·연결이 반복되면 같은 알람의 `merged_count`(끊김 횟수)만 늘어난다.
 - `robot_latest.connected`(10초)는 그대로 두고 `age_seconds`(서버 시계 기준 마지막 status 이후 초)를 덧붙였다.
   대시보드는 10초 이하 "연결됨", 10~30초 "응답 지연", 30초 넘으면 "연결 끊김"으로 보여 준다 (`dashboard/static/js/model.js` `robotView`).
+
+## 로봇 명령 (007, M6)
+대시보드 → 로봇 명령 통로. 지금 Pi가 처리하는 것은 `nav_go`(방으로 보내기)·`nav_stop`뿐이다. `rhythm_*`·`voice_guide_*`는 자리만 있다.
+- `robot_commands`: `kind`, `target`(nav_go의 방 키), `status` pending → sent → done/failed (15초 안에 안 가져가면 expired), `error`.
+  같은 종류의 열린 명령(pending·sent)은 1개 (보호자 둘이 동시에 눌러도 한 번).
+- 대시보드는 **`rpc request_robot_command(p_kind, p_target)`로만** 넣는다 (care_team 확인, 만료·30분 넘은 sent 정리 후 insert,
+  같은 종류 처리 중이면 예외 `busy`). 표는 읽기만.
+- Pi(service_role)는 `rpc claim_robot_commands(p_kinds)`로 pending을 sent로 바꾸며 가져가고, 끝나면 행을 `done`/`failed`로 바꾼다.
+  시작할 때 예전 sent는 `failed restarted`로 닫는다.
+- `robot_rooms(key, label, sort)`: 집 지도의 **방 이름만** (Pi가 시작할 때 `rpc set_robot_rooms`로 통째로 바꿈). 마커 번호·연결은 Pi 로컬에만
+  (팀 합의 2026-12-02). 대시보드 "방으로 보내기" 목록.
 
 ## 포즈: Realtime Broadcast (검토 결과)
 

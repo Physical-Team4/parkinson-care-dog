@@ -12,7 +12,7 @@
 
 | 원래 API | 주기 | 본문 | Supabase | 보내는 사람 | 대기열 |
 |---|---|---|---|---|---|
-| `POST /api/falls` | 발생 시 | `source`: camera / no_motion / touch / voice / medication_missed, `confidence` (0~1, camera만) | `rpc report_alert` (+ `p_occurred_at`, `p_client_id`) | A(camera, no_motion), B(voice, ESP32의 touch·복약) | ✓ |
+| `POST /api/falls` | 발생 시 | `source`: camera / no_motion / touch / voice / medication_missed / nav_lost, `confidence` (0~1, camera만) | `rpc report_alert` (+ `p_occurred_at`, `p_client_id`) | A(camera, no_motion, nav_lost), B(voice, ESP32의 touch·복약) | ✓ |
 | `POST /api/robot/status` | 2초 | `esp32_ok`(필수), `mode`, `dog_battery_pct`, `pi_battery_pct`, `pi_charging`, `pi_temp_c`, `follow_distance_cm`, `laser_on`, `bpm`, `robot_tipped` | `insert robot_status` | B | ✗ (버림) |
 | `POST /api/robot/pose` | 약 0.4초 | `state`: none / standing / sitting / falling / lying, `keypoints`: COCO 17 × `[x, y, conf]` (0~1) | Realtime Broadcast `robot:pose` / `pose` | A | ✗ (버림) |
 | `GET /api/settings` | 로봇이 가져감 | 아래 형식 | `select settings`, `medication_schedule` | B (→ ESP32 `settings`) | — |
@@ -20,6 +20,9 @@
 - `pi_battery_pct`: X1200 잔량 칩(I²C 0x36), `pi_charging`: X1200 USB-C에 충전기 연결됨(GPIO6 전원 감지). 읽기 실패·미설정이면 `null`.
 - "시각은 서버가 기록" → 대기열 때문에 바뀜: 알람은 Pi가 `occurred_at`을 보내고, 도착 시각은 `received_at`에 따로 남는다.
 - "같은 종류 30초 내 중복은 1건으로" → `report_alert`가 처리 ([db.md](db.md#알람)).
+- `nav_lost`(M6) `detail`: `reason`(`not_found` 7분 못 찾음 / `no_route` 지도에 없는 방·경로 없음 / `no_map` 지도 파일 없음), `goal`(방 키),
+  `last_marker`(마지막으로 본 마커 번호 또는 null), `searched_s`. 영상·좌표·지도 구조는 넣지 않는다.
+- Pi가 명령을 처리하는 쪽: `nav_go`·`nav_stop`만, 2초마다 `rpc claim_robot_commands`, 결과는 `robot_commands` 행 update (service_role).
 
 settings 형식 (Pi `fetch_settings()` 반환):
 ```json
@@ -45,6 +48,8 @@ TODO(D): 원래 명세의 실제 키 이름 확인 ([todo.md](todo.md)).
 |---|---|
 | 알람 확인 메모 (200자, 처음 것만) | `rpc ack_alert({ p_alert_id, p_note })` → true(확인됨) / false(이미 확인) |
 | 설정값 변경 | `update settings set target_bpm/target_db/follow_limit_cm where id=1` |
+| 로봇 방으로 보내기·멈춤 (M6, 007) | `rpc request_robot_command({ p_kind: "nav_go", p_target: 방 키 })` / `{ p_kind: "nav_stop" }` → 명령 id. 진행은 `select robot_commands where id=…` (status pending → sent(이동 중) → done / failed, `error`). 같은 종류 처리 중이면 예외 `busy` |
+| 방 목록 (M6, 007) | `select robot_rooms (key, label) order by sort` — Pi가 집 지도에서 방 이름만 올림 |
 | 복약 시간 추가·수정·삭제 | `insert/update/delete medication_schedule` (1~8개는 DB가 막음) |
 
 ## 2. 새로 추가 (기존에 API 없던 F1·F3·F4·F5 기록)
