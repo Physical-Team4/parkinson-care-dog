@@ -412,6 +412,32 @@ def test_lost_just_before_arrival_counts_as_arrived():
     assert c.step([], 1.7).action != "done"
 
 
+def test_sonar_near_with_big_centered_marker_is_arrival_not_obstacle():
+    """마커가 도착 직전 크기로 정면에 보이는데 초음파 30cm 안 → 마커가 붙은 벽이므로 비켜 가지 않고 도착.
+    마커가 작거나 옆이면 진짜 장애물 → 예전처럼 비켜 가기."""
+    import dataclasses
+    cfg = dataclasses.replace(CFG, back_s=2, explore_avoid_s=12, detour_s=8, avoid_cm=30, near_done=0.85)
+    a = MarkerApproach(cfg, 1)
+    a.step([mk(cx=0.5, side=175)], 0.0)
+    a.on_ack(29.0, 0.1)
+    a.step([mk(cx=0.5, side=178)], 0.2)
+    a.on_ack(28.0, 0.3)
+    s = a.step([mk(cx=0.52, side=180)], 0.4)
+    assert s.action == "done" and s.info.get("near_wall") and s.info["front_cm"] == 28.0
+    b = MarkerApproach(cfg, 1)                                  # 멀리 작은 마커 + 30cm 물체 → 비켜 가기
+    b.step([mk(cx=0.5, side=100)], 0.0)
+    b.on_ack(29.0, 0.1)
+    b.step([mk(cx=0.5, side=100)], 0.2)
+    b.on_ack(28.0, 0.3)
+    assert b.step([mk(cx=0.5, side=100)], 0.4).info.get("maneuver") == "back"
+    c = MarkerApproach(cfg, 1)                                  # 크지만 옆(cx 0.8) → 비켜 가기
+    c.step([mk(cx=0.5, side=175)], 0.0)
+    c.on_ack(29.0, 0.1)
+    c.step([mk(cx=0.5, side=178)], 0.2)
+    c.on_ack(28.0, 0.3)
+    assert c.step([mk(cx=0.8, side=180)], 0.4).info.get("maneuver") == "back"
+
+
 def test_still_hidden_after_detour_detours_again_same_side():
     """비켜 간 뒤 마커 쪽으로 18초 둘러봐도 없으면 (아직 물체 뒤) 같은 쪽으로 한 번 더 비켜 간다. 최대 2번."""
     import dataclasses

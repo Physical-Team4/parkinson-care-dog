@@ -231,6 +231,16 @@ class MarkerApproach:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
         return max(cand, key=lambda m: m.side_px) if cand else None
 
+    def _is_near(self, m: MarkerObs) -> bool:
+        """도착 직전 크기인지 (도착 기준의 near_done 비율 이상)."""
+        cfg = self.cfg
+        if not cfg.near_done:
+            return False
+        dist = estimate_distance_cm(m, cfg.marker_cm, cfg.focal_px) if cfg.stop_cm is not None else None
+        if dist is not None:
+            return dist * cfg.near_done <= cfg.stop_cm
+        return m.side_px >= cfg.near_done * cfg.stop_side_px
+
     def step(self, markers: list[MarkerObs], now: float) -> NavStep:
         if self._start is None:
             self._start = now
@@ -239,6 +249,13 @@ class MarkerApproach:
         if (self.cfg.avoid_cm is not None and self._near_n >= 2 and self._last_stride > 0
                 and (self._man is None or self._man[self._man_i][0] == "detour")):
             self._near_n = 0
+            m = self._pick(markers) if self._man is None else None
+            if m is not None and self._is_near(m) and abs(m.cx - 0.5) < self.cfg.blind_off:
+                # 도착 직전 크기의 마커가 정면 → 초음파가 본 건 마커가 붙은 벽. 비켜 가지 말고 도착 (2026-12-02 A)
+                self._last_move, self._last_stride = None, 0
+                return NavStep("done", info={"id": m.marker_id, "cx": round(m.cx, 3),
+                                             "side_px": round(m.side_px, 1), "front_cm": self._last_cm,
+                                             "near_wall": True})
             searching = self._explore_start is not None and self._phase == "walk"
             if self._explore_start is None or searching:
                 self._start_avoid(now, searching)
@@ -351,9 +368,9 @@ class MarkerApproach:
         if dist is not None:
             info["cm"] = round(dist)
         self._last_info = info
-        self._last_near = bool(cfg.near_done) and (
-            (dist is not None and dist * cfg.near_done <= cfg.stop_cm)
-            or (dist is None and m.side_px >= cfg.near_done * cfg.stop_side_px))
+        self._last_near = self._is_near(m)
+        if self._last_cm is not None:
+            info = {**info, "front_cm": self._last_cm}      # 진단: 마커를 보며 다가갈 때 초음파 값
         if (dist is not None and dist <= cfg.stop_cm) or (dist is None and m.side_px >= cfg.stop_side_px):
             self._last_move = None
             return NavStep("done", info=info)
