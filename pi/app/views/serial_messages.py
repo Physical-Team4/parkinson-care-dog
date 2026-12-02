@@ -34,7 +34,7 @@ MED_MISSED = "med_missed"
 GAIT_END = "gait_end"
 ACK = "ack"
 
-BPM_MIN, BPM_MAX = 80, 110
+BPM_MIN, BPM_MAX = 50, 110   # D-023 (기본 50)
 
 
 def encode(t: str, msg_id: int | None = None, **fields: Any) -> bytes:

@@ -32,9 +32,9 @@
 settings 형식 (Pi `fetch_settings()` 반환):
 ```json
 { "medication_times": ["08:00", "12:30", "18:00", "22:00"],
-  "target_bpm": 96, "target_db": 68, "follow_limit_cm": 150 }
+  "target_bpm": 50, "target_db": 68, "follow_limit_cm": 150 }
 ```
-범위: 복약 1~8개, `target_bpm` 80~110, `target_db` 50~90, `follow_limit_cm` 50~300 (DB 제약으로 강제).
+범위: 복약 1~8개, `target_bpm` 50~110 (기본 50, D-023), `target_db` 50~90, `follow_limit_cm` 50~300 (DB 제약으로 강제).
 `watch_after_arrival`(boolean, db 008, 기본 true): 방에 도착하면 제자리 지켜보기 (M5 줄인 버전). Pi는 settings를 `select=*`로 읽어 열이 없는 DB에서도 동작 (없으면 켬).
 TODO(D): 원래 명세의 실제 키 이름 확인 ([todo.md](todo.md)).
 

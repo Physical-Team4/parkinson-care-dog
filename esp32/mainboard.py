@@ -3,7 +3,8 @@
 #
 # Original app control code is kept as it was.
 # Added: rhythmic cueing (walk with gait timed to a BPM, clap sound on every beat)
-#   - Touch sensor (port 3, IO33): tap to start / stop rhythmic cueing
+#   - Touch sensor (port 3, IO33): tap to start / stop rhythmic cueing - OFF by default (TOUCH_STARTS_RHYTHM)
+#     team decision D-023: a short tap means "medicine taken", not rhythmic cueing
 #   - Bluetooth: "CMD|7|1|$" start, "CMD|7|0|$" stop
 #   - Any other app motion command also stops rhythmic cueing
 # Added: rear VL53L1X ToF distance sensor
@@ -107,6 +108,7 @@ RHYTHM_VOLUME = 25           # MP3 volume (0-30)
 MP3_BUS = 2                  # first I2C bus to try for the MP3 module
 TOUCH_PIN = 33               # touch sensor on port 3 (IO33): touched = 0, released = 1
 TOUCH_DEBOUNCE_MS = 500      # ignore extra taps within this time
+TOUCH_STARTS_RHYTHM = False  # D-023: a short tap = medicine taken (team code). True only for a standalone test
 
 # ===== Rear ToF sensor (VL53L1X) settings =====
 TOF_BUS = 1                  # rear sensor found on bus 1 in testing (address 41 = 0x29)
@@ -1027,6 +1029,8 @@ def on_touch(pin):
   if time.ticks_diff(now, _last_touch_ms) < TOUCH_DEBOUNCE_MS:
     return
   _last_touch_ms = now
+  if not TOUCH_STARTS_RHYTHM:
+    return                                    # D-023: touch does not start / stop rhythmic cueing
   if (_rhythm_flag==1):
     request_rhythm(False, "touch")
   else:

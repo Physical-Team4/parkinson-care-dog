@@ -124,7 +124,7 @@ export class MockStore {
   async updateSettings(patch, expectedUpdatedAt){
     this._check();
     this._conflict(this.state.settings, expectedUpdatedAt);
-    const range = {target_bpm: [80, 110], target_db: [50, 90], follow_limit_cm: [50, 300]};
+    const range = {target_bpm: [50, 110], target_db: [50, 90], follow_limit_cm: [50, 300]};
     for (const [k, v] of Object.entries(patch)){
       if (k === "watch_after_arrival"){                     // 008: 켜고 끄기만
         if (typeof v !== "boolean") throw dbError("22P02", "invalid boolean");
@@ -240,7 +240,7 @@ export class MockStore {
     return this._command("rhythm", () => {
       if (cmd === "start"){
         // bpm 생략 = 로봇 고정 박자 (값 미정이라 Mock은 표시용 null)
-        if (bpm !== null && (!Number.isInteger(bpm) || bpm < 80 || bpm > 110)) return {ok: false, error: "rejected"};
+        if (bpm !== null && (!Number.isInteger(bpm) || bpm < 50 || bpm > 110)) return {ok: false, error: "rejected"};
         if (this.voiceGuide) return {ok: false, error: "busy"};
         this.rhythm = {mode: "walking", bpm};
       } else if (cmd === "stop") this.rhythm = {mode: "idle", bpm: null};

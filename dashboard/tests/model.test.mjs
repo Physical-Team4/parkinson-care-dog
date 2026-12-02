@@ -162,7 +162,7 @@ test("validateDose: 형식·중복·이름 길이·최대 8개", () => {
 test("rhythmStartBlock: 팀 안전 조건 (범위·연결·ESP32·넘어짐·배터리)", () => {
   const ok = {status: {esp32_ok: true, robot_tipped: false, mode: "idle", dog_battery_pct: 60}, online: true};
   assert.equal(M.rhythmStartBlock(ok, 96), null);
-  assert.match(M.rhythmStartBlock(ok, 120), /80~110/);
+  assert.match(M.rhythmStartBlock(ok, 120), /50~110/);
   assert.match(M.rhythmStartBlock({...ok, online: false}, 96), /연결/);
   assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, esp32_ok: false}}, 96), /ESP32/);
   assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, robot_tipped: true}}, 96), /넘어져/);
@@ -184,15 +184,16 @@ test("voiceGuideStartBlock: 대기·충전 중에만 F4 안내 시작", () => {
   assert.match(M.voiceGuideStartBlock({...ok, status: {...ok.status, esp32_ok: false}}), /ESP32/);
 });
 
-test("F4 설정: 안내형(D-016)이 기본, 보정 전 dB 표시 / 고정 BPM은 팀 확정 전 null", () => {
+test("F4 설정: 안내형(D-016)이 기본, 보정 전 dB 표시 / 고정 BPM 50 (D-023)", () => {
   assert.equal(M.F4.mode, "guide");
   assert.equal(M.F4.calibrated, false);
-  assert.equal(M.RHYTHM_FIXED_BPM, null);
+  assert.equal(M.RHYTHM_FIXED_BPM, 50);
   assert.match(M.errorMessage({code: "PD_CONFLICT"}), /다른 보호자/);
 });
 
 test("validSetting: DB CHECK 범위와 같음", () => {
-  assert.ok(M.validSetting("target_bpm", 80) && M.validSetting("target_bpm", 110));
+  assert.ok(M.validSetting("target_bpm", 50) && M.validSetting("target_bpm", 110));
+  assert.ok(!M.validSetting("target_bpm", 49));
   assert.ok(!M.validSetting("target_bpm", 111) && !M.validSetting("target_bpm", 95.5));
   assert.ok(M.validSetting("follow_limit_cm", 300) && !M.validSetting("follow_limit_cm", 40));
   assert.ok(!M.validSetting("unknown", 1));

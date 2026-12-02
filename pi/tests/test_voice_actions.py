@@ -37,9 +37,9 @@ def test_stop_needs_no_bpm():
     assert calls == []                                   # 정지는 설정 조회를 기다리지 않음
 
 
-@pytest.mark.parametrize("bpm", [None, 79, 111])
+@pytest.mark.parametrize("bpm", [None, 49, 111])
 def test_walk_not_sent_without_valid_bpm(bpm):
-    """bpm을 모르면 보내지 않음 (ESP32는 bpm 없으면 자기 기본값 96으로 걷는다)."""
+    """bpm을 모르거나 범위(50~110, D-023) 밖이면 보내지 않음 (ESP32는 bpm 없으면 자기 기본값으로 걷는다)."""
     assert VoiceCommandActions(lambda: bpm).action_for(ev("walk", "걷자")) is None
 
 
