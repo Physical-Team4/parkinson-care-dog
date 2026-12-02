@@ -85,3 +85,24 @@ def test_status_has_diagnostic_mv_and_fits_one_line(env):
     assert st["mode"] == "charging" and st["dog_battery_pct"] is None and st["dog_battery_mv"] == 12660
     longest = dict(st, mode="medication", dog_battery_pct=100)
     assert len(json.dumps(longest).encode()) + 1 <= 256      # 프레임 최대 256바이트 (serial-protocol.md)
+
+
+class FakeBuzzer:
+    def __init__(self):
+        self.beeps = []
+
+    def beep(self, tones, volume, gap_ms, now):
+        self.beeps.append(tones)
+        return True
+
+
+def test_cue_sos_again_beeps_when_no_mp3_track(env):
+    """음성 "도와줘" 한 번 → Pi cue sos_again → MP3 번호가 없으면 부저 삐삐 (A 2026-12-02)."""
+    env.sc.buzzer = FakeBuzzer()
+    assert handle(env, {"t": "cue", "id": 7, "what": "sos_again"}) == {"t": "ack", "id": 7, "ok": True}
+    assert env.sc.buzzer.beeps and env.sc.mp3.played == [None]
+
+
+def test_cue_unknown_rejected(env):
+    reply = handle(env, {"t": "cue", "id": 8, "what": "party"})
+    assert reply["ok"] is False and reply["err"] == "bad cue"

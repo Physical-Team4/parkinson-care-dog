@@ -43,6 +43,18 @@ class SettingsSync:
         self._last_poll: float | None = None
         self._last_clock: float | None = None
         self._resend = True                # 처음, 또는 ESP32가 끊겼다 다시 옴
+        self._raw: dict = {}               # 마지막으로 받은 설정 전체 (Pi 쪽 기능 설정: watch_after_arrival 등)
+
+    @property
+    def watch_after_arrival(self) -> bool:
+        """대시보드 설정: 방에 도착하면 지켜보기 (M5). 모르면(아직 못 받음·열 없음) 켬."""
+        return self._raw.get("watch_after_arrival") is not False
+
+    @property
+    def target_bpm(self) -> int | None:
+        """마지막으로 받은 목표 박자 (대시보드 보행 시작에 씀, 네트워크 없이). 모르면 None."""
+        bpm = (self._sent or {}).get("bpm")
+        return bpm if isinstance(bpm, int) and not isinstance(bpm, bool) else None
 
     def tick(self, now_s: float, esp32_ok: bool) -> None:
         if not esp32_ok:
@@ -52,7 +64,9 @@ class SettingsSync:
         if self._resend or self._last_poll is None or now_s - self._last_poll >= self._poll_s:
             self._last_poll = now_s
             try:
-                fields = esp32_fields(self._remote.fetch_settings())
+                raw = self._remote.fetch_settings()
+                self._raw = dict(raw)
+                fields = esp32_fields(raw)
             except (RemoteError, ValueError, KeyError) as e:
                 log.warning("settings fetch failed: %s", e)
         if fields is not None and fields != self._sent:

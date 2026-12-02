@@ -135,11 +135,11 @@ IDLE ──목적지 요청──▶ LOCATE ──마커 보임──▶ ALIGN �
 |---|---|---|
 | **M0 실측** | 제자리 회전, 회전·직진 속도, 초음파 단위·범위, IMU 기울기, 카메라 높이·화각, 마커 크기별 인식 거리 (§11) | A (+C: 걷기 값) |
 | **M1 마커 인식** | ✅ 2026-11-27: OpenCV 5.1.0 Pi 설치, `adapters/markers.py`(`MarkerDetector` + mock), `pose_viewer --markers`(테두리·번호·한 변 px·가로 위치·인식 ms, 설정 시 거리·방향) | A |
-| **M2 시리얼·안전** | §6 메시지 합의 → `serial-protocol.md` 확정, ESP32에 `nav_*`·초음파 정지·TTL 정지. **2026-11-30 시험 구현 (합의 전)**: `nav_move`·`nav_stop`, TTL·하트비트·기울기·F3 정지 (`esp32/services/nav.py`). 초음파 정지는 M0 후 | A·C·D |
+| **M2 시리얼·안전** | §6 메시지 합의 → `serial-protocol.md` 확정 (**2026-12-02 확정**, nav_blocked·status.front_cm 없음), ESP32에 `nav_*`·초음파 정지·TTL 정지. **2026-11-30 시험 구현 (합의 전)**: `nav_move`·`nav_stop`, TTL·하트비트·기울기·F3 정지 (`esp32/services/nav.py`). 초음파 정지는 M0 후 | A·C·D |
 | **M3 마커 하나로 가기** | LOCATE → ALIGN → APPROACH. **2026-11-30 ALIGN·APPROACH 구현** (`pi/app/services/nav/approach.py`, 개발 스크립트 `python -m pi.scripts.nav_approach --target-id 1`, `--dry-run`). 마커를 못 보면 제자리에서 찾지 않고 멈춤 (회전은 M0 후). **2026-11-30 실기기 3회 모두 도착** (약 1.2m, 시작 cx 0.13~0.67 → 26~39초, 200px에서 정지). 걷는 중 한 프레임씩 자주 놓쳐 섰다 걸었다 → 잠깐 놓침에는 명령을 안 보내도록 수정. 남은 것: 시작 후 약 5초 제자리, 옆으로 치우친 마커를 늦게 맞춤(회전 게인·제자리 회전은 M0 실측 후). **M0 반영 (2026-11-30, 실기기 시험 전)**: 정렬은 제자리 회전(보폭 0, ±30°), 마커를 1.5초 못 보면 **찾기**(LOCATE): 제자리 한 바퀴 둘러보기(40초, 마지막으로 본 쪽) → 없으면 **둘러볼 때 앞 초음파가 가장 멀었던(트인) 쪽**으로 돌아서(ack `front_cm`, 2026-12-01) 8초(약 50cm) 걷기 → 다시 둘러보기, 최대 3분. 걷다가 앞 25cm 장애물(ESP32 `obstacle`)이면 약 90° 돌고 다른 쪽으로 (좌우 번갈아). 실기기 2026-12-01: 둘러보기·걷기는 동작, 한쪽만 트인 공간에서 출구를 못 찾음 → 트인 쪽 고르기 추가. 이어서 Pi가 ack를 못 읽던 버그(`read_message(0)`) 수정 후 재시험: 초음파는 약 **51cm 너머를 못 봄**(트인 쪽도 51~52, 실패 값 6553.5), 벽에 붙어 제자리 회전하다 **부딪힘**(front 5cm), 마커로 가다 막히면 40초 넘게 제자리 → **뒤로 2초(약 12cm) → 약 90° 돌기 → (마커로 가던 중이면) 4초 돌아가기**, 둘러보기 전 앞 30cm 안이면 먼저 뒤로, 트인 쪽은 "가장 먼 값 근처가 가장 길게 이어진 구간의 가운데" (재시험 필요). 앞 초음파 25cm 정지 | A |
-| **M4 여러 마커 경로** | 연결표·BFS·TURN_NEXT. **2026-12-01 구현 (실기기 시험 전)**: `services/nav/home_map.py`(YAML 연결표, BFS), `services/nav/route.py`(LOCATE: 지도 마커 아무거나 → 출발점, 목적지가 보이면 바로. 마커마다 다가간 뒤 turn 힌트 쪽으로 둘러보며 다음 마커), 예시 `pi/config/home_map.example.yaml`, `nav_approach --to 방이름 [--map 파일]`. 실제 지도는 Pi `~/pd-dog-data/home_map.yaml` (.env `NAV_HOME_MAP`) | A |
-| **M5 사람 찾기·지켜보기** | SEARCH/APPROACH_PERSON/WATCH, F6·F7 연동. 방향 (A, 2026-11-30): M3 찾기(둘러보기 ↔ 조금 걷기)에 사람 찾기를 더한다. **서서 둘러볼 때 자세 판정**(걷는 중엔 흔들림 → 판정 멈춤), 사람을 찾으면 2m 이상에서 멈춰 지켜보기. 파킨슨 환자가 로봇에 걸려 넘어지지 않게: 사람이 가까우면 멈춤·느리게·시간 제한. 마커 인식 + 자세 모델 동시 CPU 확인 필요 | A |
-| **M6 앱 연결** | `main.py` 루프·목적지 요청 경로 | A·B·D |
+| **M4 여러 마커 경로** | 연결표·BFS·TURN_NEXT. **2026-12-01 구현 (실기기 시험 전)**: `services/nav/home_map.py`(YAML 연결표, BFS), `services/nav/route.py`(LOCATE: 지도 마커 아무거나 → 출발점, 목적지가 보이면 바로. 마커마다 다가간 뒤 turn 힌트 쪽으로 둘러보며 다음 마커), 예시 `pi/config/home_map.example.yaml`, `nav_approach --to 방이름 [--map 파일]`. 실제 지도는 Pi `~/pd-dog-data/home_map.yaml` (.env `NAV_HOME_MAP`). **2026-12-02 실기기 (센서·X1200 장착, 집 미니 지그재그 3개)**: 1→2→3 도착 114초, turn 힌트대로 회전 확인. 2번이 먼저 보이면 2번부터, 목적지가 보이면 바로 감. 도착 직전(178~200px)에 마커를 놓쳐 수 분 헤매는 문제 → 도착 크기 85% 이상에서 놓치면 도착으로 봄 (`nav_near_done`). 같은 크기의 마커가 정면에 보이는데 초음파 30cm 안이면 마커가 붙은 벽이므로 비켜 가지 않고 도착 (작거나 옆이면 장애물로 비켜 가기). 로그에 마커를 볼 때도 `front_cm` 표시. 도착 기준을 260px로 올리면 놓침이 더 잦아 200px 유지 | A |
+| **M5 사람 찾기·지켜보기** | **2026-12-02 줄인 버전 구현 (A, 실기기 시험 전)**: 방에 도착하면 **제자리에서만** 돌며 사람을 화면 가운데에 둠 (걷지 않음 → 다가가지 않아 걸림 위험 없음). 사람이 안 보이면 마커 방향 기준 좌우 90°까지 한 번 둘러보고 가운데로 돌아와 멈춤, 5분마다 다시. 돈 양을 시간으로 기록 → 다음 "방으로 보내기" 때 반대로 그만큼 먼저 돌아 마커 쪽을 봄 (마커가 보이면 바로 멈춤). 낙상 알람·다른 동작·멈춤·음성 멈춰 → 지켜보기 끝. 대시보드 설정 `watch_after_arrival`(db 008)·`.env NAV_WATCH_ENABLED`로 끔. `services/nav/watch.py`. **다가가기(APPROACH_PERSON)는 안 함 (시연 후 과제)**. 원래 계획: SEARCH/APPROACH_PERSON/WATCH, F6·F7 연동. 방향 (A, 2026-11-30): M3 찾기(둘러보기 ↔ 조금 걷기)에 사람 찾기를 더한다. **서서 둘러볼 때 자세 판정**(걷는 중엔 흔들림 → 판정 멈춤), 사람을 찾으면 2m 이상에서 멈춰 지켜보기. 파킨슨 환자가 로봇에 걸려 넘어지지 않게: 사람이 가까우면 멈춤·느리게·시간 제한. 마커 인식 + 자세 모델 동시 CPU 확인 필요 | A |
+| **M6 앱 연결** | `main.py` 루프·목적지 요청 경로. **2026-12-02 팀 합의·구현 (실기기 시험 전)**: `services/nav/runner.py`(시작 확인·7분 길 잃음·취소 규칙), `controllers/nav_controller.py`(명령 스레드·nav_move), db 007, 대시보드 "로봇 방으로 보내기" 카드. 설계: [proposals/2026-12-02-m6-nav-app.md](proposals/2026-12-02-m6-nav-app.md) — 대시보드 `robot_commands` `nav_go`/`nav_stop`, 이동 중 겹침 규칙, 7분 못 찾으면 정지 + `nav_lost` 주의 알람, `nav_move` 정식화 | A·B·D |
 
 ## 10. 미확정·위험
 - 제자리 회전이 안 되면 회전은 `move(작은 보폭, 각도)`로 작은 원을 그리며 해야 한다 → 좁은 복도에서 불리.
@@ -238,3 +238,16 @@ python -m pi.scripts.marker_test --marker-cm 12 --at-cm 100 --seconds 10        
   | 25° 이상 | 안 보임 | 1.5m 이상 | 3.3m 누운 사람 안 보임 ✗ |
 
   → 15° 안팎 + 로봇이 사람과 **2.2m 이상** 거리 유지가 첫 후보. MechDog에 달고 실측해서 확정.
+
+## 12. 앱에서 쓰기 (M6, 2026-12-02)
+1. **DB**: 클라우드 Supabase에 `db/migrations/007_robot_commands_nav.sql` 적용 ([decisions.md](decisions.md) "DB 적용 기록"에 남김).
+2. **Pi 지도**: `~/pd-dog-data/home_map.yaml`(또는 `.env NAV_HOME_MAP`). 대시보드 버튼 이름은 `rooms`에 label을 준다:
+   ```yaml
+   rooms:
+     bedroom: {marker: 3, label: 안방}   # 대시보드에는 bedroom·안방만 올라감 (마커 번호·연결은 안 올라감)
+   ```
+3. **Pi 앱**: `python -m pi.main`. 시작할 때 방 목록을 올리고, 2초마다 대시보드 명령을 가져온다. 끄려면 `.env NAV_APP_ENABLED=false`.
+   "길 잃음" 시간은 `.env NAV_LOST_ALERT_S` (기본 420 = 7분, 실기기 확인 땐 60).
+4. **대시보드**: "🧭 로봇 방으로 보내기" 카드 → 방 고르기 → 안전 확인 → 보내기. 진행은 "이동 중 → 도착 / 실패 이유"로 보인다.
+   멈춤 버튼·음성 "멈춰"로 멈춘다. 실패 이유 문구: `dashboard/static/js/model.js` `COMMAND_ERROR`.
+5. **개발 스크립트**(`nav_approach`)는 그대로 쓸 수 있다. 단 `pi.main`과 같이 켜지 말 것 (카메라·시리얼 공유 불가).

@@ -105,9 +105,23 @@ class RobotController:
         return (self._last_esp_status_at is not None
                 and now_s - self._last_esp_status_at <= self.esp32_timeout_s)
 
-    def esp32_mode(self, now_s: float | None = None) -> str | None:
-        """ESP32 status.mode (끊겼으면 None). 비전 F7이 로봇 이동 중인지 볼 때 쓴다 (A)."""
+    # Pi만 아는 동작 mode (예: F4 발성 안내 중 "voice"). ESP32가 대기·충전일 때만 덮어쓴다 (보행·경보·복약이 우선)
+    mode_override: Callable[[], str | None] | None = None
+
+    def esp32_raw_mode(self, now_s: float | None = None) -> str | None:
+        """ESP32가 보고한 mode 그대로 (끊겼으면 None)."""
         return self._last_esp_status.get("mode") if self.esp32_ok(now_s) else None
+
+    def esp32_mode(self, now_s: float | None = None) -> str | None:
+        """로봇 mode (끊겼으면 None). 비전 F7·이동·리듬·대시보드 status가 쓴다. Pi 안내 중이면 voice."""
+        mode = self.esp32_raw_mode(now_s)
+        if mode in ("idle", "charging") and self.mode_override is not None:
+            return self.mode_override() or mode
+        return mode
+
+    def esp32_field(self, name: str, now_s: float | None = None) -> Any:
+        """최근 ESP32 status의 필드 (끊겼으면 None). 예: robot_tipped (이동 판단, A M6)."""
+        return self._last_esp_status.get(name) if self.esp32_ok(now_s) else None
 
     # ── Pi → Supabase (2초마다, 대기열 없음) ──
     def build_status(self, now_s: float | None = None) -> RobotStatus:
@@ -115,7 +129,7 @@ class RobotController:
         esp = self._last_esp_status if fresh else {}
         return RobotStatus(
             esp32_ok=fresh,
-            mode=esp.get("mode"),
+            mode=self.esp32_mode(now_s),
             dog_battery_pct=esp.get("dog_battery_pct"),
             pi_battery_pct=self.power.battery_pct(),
             pi_charging=self.power.charging(),

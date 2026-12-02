@@ -23,6 +23,7 @@ class Rhythm:
         self._next_beat = None
         self._laser_off_at = None
         self._forced_laser = None
+        self._guard_at = None         # 다음 레이저 꺼짐 재확인 시각
         # 세션 (gait_end)
         self.stop_count = 0
         self.restart_count = 0
@@ -43,12 +44,20 @@ class Rhythm:
     def start(self, bpm, now=None):
         if self.mode != "idle":       # 이미 보행 중: 세션을 새로 열지 않고 박자만
             return self.set_bpm(bpm, now)
+        if bpm is None or not (config.BPM_MIN <= bpm <= config.BPM_MAX):
+            return False, "bpm range"
+        if not self._following() and self.tof is not None:
+            self.tof.find()           # 부팅 때 못 찾았으면 한 번 더 (2026-12-02 검증 5-1)
+        if not self._following() and config.RHYTHM_REQUIRE_TOF:
+            log("warn: rhythm refused - no tof (person cannot be followed)")
+            return False, "no tof"    # 사람과 상관없이 계속 걷지 않게. Pi는 대시보드 명령에 failed "no tof"
         ok, err = self.set_bpm(bpm, now)
         if not ok:
             return ok, err
         now = utime.ticks_ms() if now is None else now
         self.beat_count = 0
         self._next_beat = now
+        self._forced_laser = None     # 이전 laser 강제 명령은 새 보행에 넘기지 않음
         self.stop_count = self.restart_count = 0
         self._started_ms = now
         self._target_bpm = bpm
@@ -67,11 +76,22 @@ class Rhythm:
             log("rhythm start " + str(bpm) + " bpm, no tof")
         return True, None
 
+    def guard_pi(self, pi_alive, now):
+        """Pi 신호(hb)가 끊기면 보행을 멈춘다 (A, 2026-12-02). 보행은 Pi의 walk로만 시작하고, 대시보드 정지·
+        음성 "멈춰"도 Pi를 거친다 → USB가 빠지거나 Pi가 멈추면 멈출 방법이 전원 스위치뿐이라 스스로 선다.
+        (이동 nav_move는 이미 ttl로 멈춤.) 기준 시간은 PI_TIMEOUT_MS (Pi 무응답 경보와 같음). 반환: 멈췄으면 True"""
+        if self.mode != "idle" and not pi_alive:
+            log("pi lost -> rhythm stop")
+            self.stop(now, "pi_lost")
+            return True
+        return False
+
     def stop(self, now=None, reason="stop"):
         was_active = self.mode != "idle"
         self.mode = "idle"
         self._next_beat = None
         self.follow_distance_cm = None
+        self._forced_laser = None     # 강제 끄기가 다음 보행까지 남지 않게 (2026-12-02 검증 4-6)
         self.laser.off()
         self.gait.stop()
         self.mp3.pause()
@@ -157,6 +177,9 @@ class Rhythm:
 
     def tick(self, now):
         self.gait.tick(now)
+        if self._guard_at is None or utime.ticks_diff(now, self._guard_at) >= 0:
+            self._guard_at = utime.ticks_add(now, config.LASER_GUARD_MS)
+            self.laser.guard()        # 꺼져 있어야 할 때 다시 끔 (펌웨어가 IO23을 건드림, drivers/laser.py)
         if self._laser_off_at is not None and utime.ticks_diff(now, self._laser_off_at) >= 0:
             if self._forced_laser is None:
                 self.laser.off()

@@ -19,22 +19,24 @@ LASER_PIN = 23              # 확인됨 (2026-11-27, C): 핀 찾기 테스트에
 # ── 내장: 머리 발광 초음파 RGB 눈 (IIC1). 터치 피드백 ──
 EYES_I2C_BUS = 1
 
-# ── 포트 1: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
+# ── 포트 2: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
 TOF_I2C_BUS = 1             # 먼저 찾을 버스. 실기기 scan()에서 버스 1에 0x29 (C, Tof_test.py). 없으면 다른 버스도 찾음
 TOF_ADDR = 0x29
 TOF_ENABLED = True          # 켬 (2026-12-01 C): Tof_test.py로 거리 읽기 확인. False면 사람을 기다리지 않고 바로 걷는다
 TOF_READ_MS = 50            # 새 측정 확인 간격
 TOF_STALE_MS = 500          # 이 시간 새 측정이 없으면 값 버림 (센서 멈춤)
 TOF_MEDIAN_N = 5            # 최근 몇 개의 중앙값을 쓸지
+RHYTHM_REQUIRE_TOF = True   # True: ToF가 없으면 리듬 보행 시작 거부 (ack err "no tof"). False면 사람을 기다리지 않고 바로 걷는다
 
-# ── 포트 2: MP3 (IIC1) ──
-MP3_I2C_BUS = 1             # pinmap 기준 IIC1. TODO(C·D): 실기기 테스트에서는 IIC2로도 재생됨 → 실제 연결 포트 확인
+# ── 포트 1: MP3 (IIC2) ──
+MP3_I2C_BUS = 2             # 확인됨 (2026-12-03, C): MP3는 포트 1 = 버스 2 (WonderEcho도 포트 1에서 버스 2). 없으면 다른 버스도 찾음
 MP3_VOLUME = 25             # F3 테스트에서 쓴 값
-MP3_TRACK_BEAT = None       # TODO(C·D): SD카드에서 박자음(박수) 트랙 번호 확인 후 입력 (테스트 때는 30 사용, 박수 소리 아님)
+MP3_TRACK_BEAT = 25         # 확인됨 (2026-12-03, C): SD카드 박수 소리 트랙
 MP3_TRACK_ALARM = None
 MP3_TRACK_MEDICATION = None
 MP3_TRACK_PI_LOW = None     # TODO(D): "로봇 배터리를 충전해 주세요" 안내 (pi_low)
 MP3_TRACK_SHUTDOWN = None   # TODO(D): "로봇을 끕니다" 안내 (shutdown)
+MP3_TRACK_SOS_AGAIN = None  # "도와줘"를 한 번 들음 → "한 번 더 말씀해 주세요" (Pi cue sos_again). None이면 부저 삐삐
 # F4 발성 훈련 안내(D-016)는 Pi가 `sound`로 트랙 번호를 보낸다 → 번호는 pi/app/config.py F4_GUIDE_TRACK_* 에서만.
 # ESP32는 받은 번호를 그대로 재생 (controllers/serial_cmd.py play_sound). 문구 MP3 파일은 아직 없음 (docs/todo.md)
 
@@ -43,6 +45,7 @@ MP3_TRACK_SHUTDOWN = None   # TODO(D): "로봇을 끕니다" 안내 (shutdown)
 ALARM_BEEP_TONES = [(2000, 150), (0, 100)] * 10        # Pi 무응답 위급 경보: 빠른 삐삐삐 약 2.5초
 ALARM_BEEP_VOLUME = 300
 PI_LOW_BEEP_TONES = [(1200, 200), (900, 300), (0, 400)] * 3   # 배터리 부족: 내려가는 "띠-리" 3번
+SOS_AGAIN_BEEP_TONES = [(1800, 120), (0, 80), (1800, 120)]   # "도와줘" 한 번 들음 → 짧게 삐삐 (한 번 더 말하면 SOS)
 SHUTDOWN_BEEP_TONES = [(1000, 300), (800, 300), (600, 600)]   # 꺼짐: 낮아지는 3음 1번
 NOTICE_BEEP_VOLUME = 150
 
@@ -83,14 +86,15 @@ MED_BEEP_PAUSE_MS = 300       # "삐빅"과 "삐빅" 사이 쉼
 MED_BEEP_REPEAT_MS = 60 * 1000   # 확인할 때까지 이 간격으로 다시 울림. None이면 처음 1번만
 
 # ── F3 박자 보행 ──
-BPM_MIN = 80
+BPM_MIN = 50                # D-023: 50~110, 기본 50 (mainboard.py에서 실기기로 맞춘 값)
 BPM_MAX = 110
-BPM_DEFAULT = 96
+BPM_DEFAULT = 50
 FOLLOW_LIMIT_CM_DEFAULT = 150   # 뒤 사람이 이보다 멀면(또는 안 보이면) 놓침. Pi settings.follow_limit_cm로 덮어씀
 FOLLOW_FOUND_CONFIRM_MS = 700   # 사람이 이만큼 이어서 보이면 출발·다시 출발 (mainboard.py 실기기 값)
 FOLLOW_LOST_CONFIRM_MS = 1000   # 걷다가 이만큼 안 보이면 멈춰 기다림 (stop_count)
 FOLLOW_LOST_END_MS = 10000      # 이만큼 계속 안 보이면 보행 끝 (gait_end)
 LASER_BLINK_MS = 100        # 박자마다 켜지는 시간
+LASER_GUARD_MS = 100        # 이 간격으로 레이저 꺼짐을 다시 확인 (보드 펌웨어가 IO23을 켜는 문제, drivers/laser.py)
 
 # ── F3 보행 (services/gait.py). 실기기 테스트 값 ──
 GAIT_SPEED = 25             # move() 첫 번째 값 (보폭)

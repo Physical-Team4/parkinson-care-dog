@@ -174,11 +174,28 @@ ssh -L 8765:127.0.0.1:8765 <user>@<pi 주소>
 `/dev/ttyUSB0` 번호가 바뀔 수 있으니 udev 규칙으로 `/dev/pd-dog-esp32` 고정 예정.
 `udevadm info -a /dev/ttyUSB0`로 idVendor/idProduct 확인 후 `/etc/udev/rules.d/99-pd-dog.rules` 작성.
 
-### 2-5. 실행
+### 2-5. 실행·자동 시작
+직접 실행 (SSH, 개발 중):
 ```bash
-bash pi/scripts/run.sh
+bash pi/scripts/run.sh          # = conda activate pd-dog && python -m pi.main
 ```
-자동 시작(systemd 서비스)은 TODO.
+**자동 시작 (systemd 서비스 `pd-dog`, 2026-12-02 A)** — 전원을 켜면 SSH 없이 앱이 뜨고, 오류로 죽으면 5초 뒤 다시 켜진다 (5분에 10번까지).
+```bash
+bash pi/scripts/install_service.sh install     # 서비스 만들기 + 부팅 시 켜기 + 지금 시작 (sudo 비밀번호 물음)
+journalctl -u pd-dog -f                        # 로그 보기 (Ctrl+C로 보기만 끝, 앱은 계속)
+sudo systemctl stop pd-dog                     # 잠깐 멈춤 (다음 부팅에는 다시 켜짐)
+sudo systemctl start pd-dog                    # 다시 켜기 / restart = 코드 pull 뒤 반영
+sudo systemctl disable pd-dog                  # 부팅 시 자동 시작 끄기 (개발 기간)
+bash pi/scripts/install_service.sh status      # 상태 + 최근 로그 30줄
+bash pi/scripts/install_service.sh uninstall   # 서비스 지우기
+```
+- 서비스는 지금 사용자·레포 위치·conda 위치로 만들어진다 (레포를 옮기면 `install`을 다시). `.env`는 그대로 레포 루트에서 읽는다.
+- 부팅 직후 10초 기다린 뒤 시작한다 (카메라·MechDog USB·와이파이). ESP32가 늦게 잡혀도 앱이 시리얼을 다시 연결한다.
+- **개발 스크립트**(`nav_approach`·`load_test`·`pose_viewer`·`vad_check` 등)는 카메라·시리얼·마이크를 같이 못 쓴다 → 먼저 `sudo systemctl stop pd-dog`, 끝나면 `start`.
+- `git pull`로 코드를 바꾼 뒤에는 `sudo systemctl restart pd-dog`.
+- 멈출 때(stop·재부팅) 앱은 SIGTERM을 받아 이동을 멈추고(nav_stop) 명령 결과를 기록한 뒤 끝난다.
+- 배터리 10% 미만 종료(2-6)는 앱이 OS를 끄므로, 충전 후 다시 켜면 앱도 자동으로 뜬다.
+- ESP32 포트 번호가 바뀌면(`/dev/ttyUSB0`↔`1`) 앱이 못 찾는다 → 2-4 udev 고정 (TODO).
 
 ### 2-6. X1200 UPS
 부품·충전 방법은 [hardware.md](hardware.md#전원), 배터리 셀 선택 이유는 [decisions.md](decisions.md) D-008.
@@ -207,9 +224,13 @@ python -m pi.app.adapters.x1200
 1초마다 `SOC`·`VCELL`·`GPIO6`·`CPU` 값이 나온다. X1200 USB-C 충전기를 꽂았다 뺐다 하며 `GPIO6` 값을 본다.
 충전기를 꽂았을 때 값(0 또는 1)을 Pi의 `.env`에 `X1200_PLD_POWER_OK_LEVEL=<값>`으로 넣는다.
 비워 두면 전원 감지와 `pi_charging`이 꺼진다 (null). 결과는 이 섹션에 기록:
-- [ ] `i2cdetect` 0x36: (결과)
-- [ ] SOC·VCELL이 멀티미터 전압과 맞는지: (결과)
-- [ ] 충전기 연결 시 GPIO6 = (0/1)
+- [x] `i2cdetect` 0x36: 잔량 칩 읽힘 (A Pi, 2026-12-02 — `python -m pi.app.adapters.x1200`에서 SOC·VCELL 출력)
+- [ ] SOC·VCELL이 멀티미터 전압과 맞는지: (결과) — A Pi 2026-12-02: SOC 16.5%, VCELL 3.52V(배터리)·3.95V(충전 중), SOC는 몇 분간 그대로
+- [x] 충전기 연결 시 GPIO6 = **1** (A Pi, 2026-12-02. 꽂으면 1, 빼면 0) → `.env` `X1200_PLD_POWER_OK_LEVEL=1`
+- [x] EEPROM `PSU_MAX_CURRENT=5000` 적용 확인 (A Pi, 2026-12-02)
+- [x] 안전 종료 권한 (아래 4) `visudo -c` OK, `sudo -n shutdown --help` OK (A Pi, 2026-12-02)
+- [x] 충전 시간 (A Pi, 2026-12-02, 27W PD → X1200 USB-C): SOC **0.8% (16:37) → 89.6% (17:41), 64분**, 평균 약 1.4%/분.
+  완충(100%)까지 시간은 미측정. 끝부분은 충전이 느려지므로 **0→100% 약 1시간 30분 안팎**으로 잡는다 (실측하면 갱신).
 
 **4) 안전 종료 권한** — 앱이 배터리 10% 미만에서 `sudo -n /usr/sbin/shutdown -h now`를 실행한다.
 비밀번호 없이 이 명령 하나만 허용 (`<user>`는 Pi 사용자 이름):
@@ -392,3 +413,6 @@ Hailo용 `.hef`는 hailo8l 대상만 ([2-3-1](#2-3-1-ai-hat-13t--hailo-8l)).
 - **주의**: 이름이 비슷한 `...-int8-2025-09-09`는 광둥어로 미세조정한 다른 모델이다 (한국어를 지정해도 광둥어로 판정). 받지 말 것.
 - 자원 (Pi 5, 측정 2026-11-30): 모델 로드 1.8초, 메모리(RSS) 약 +485MB, 발화당 인식 평균 75ms (최대 130ms).
 - 확인: `python -m pi.scripts.vad_check --device AB13X --gain 1 --threshold 0.4 --neg-threshold 0.3 --min-speech-ms 150 --asr` (음성 저장 없음).
+- **원격 인식 (선택)**: `STT_BACKEND=remote`면 Pi는 모델을 올리지 않고, VAD가 자른 발화를 Windows PC의 STT 서버로 보낸다.
+  서버 설치·실행·방화벽: [pc/stt_server/README.md](../pc/stt_server/README.md). Pi는 `pip install websockets==17.4`만 추가 (환경 전체 update 금지).
+  `.env`: `STT_BACKEND=remote`, `STT_SERVER_URL=ws://<PC주소>:6006`, `STT_TIMEOUT_S`(기본 2.0). 서버 연결 실패 시 명령 미실행 (Pi 모델로 바꾸지 않음).

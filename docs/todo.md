@@ -11,7 +11,7 @@
 | 알림 합침 기준 | 제안: 같은 source 최근 알람의 `occurred_at`부터 창 안이면 합침. 낙상류는 확인 안 된 알람에만, "N분에 1번"류는 확인된 알람에도 | `report_alert()` |
 | 과열·연결 끊김 알람 심각도 | 임시 warning, 재알림 5분 (`alert_rules.provisional=true`). 연결 끊김은 006부터 기준 30초(`after_seconds`)·끊김 구간당 1건 (2026-11-30) | `alert_rules` 값만 수정 |
 | 006 실기기 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-30, [decisions.md](decisions.md) DB 적용 기록). 남은 것: Pi 연결 상태로 장시간 오알람 0건, 앱 정지 30초 뒤 1건만 생기는지 실기기 확인. 예전 규칙으로 쌓인 `disconnected` 알람 1012건(미확인 83) 정리 여부 | 연결 끊김 오알람·중복 |
-| 대시보드→로봇 명령 통로 | 없음 (리듬 큐잉 시작/정지, F4 안내 시작). 제안 초안 [proposals/2026-11-30-robot-commands.md](proposals/2026-11-30-robot-commands.md) (`robot_commands` 표 + Pi 조회). 마이그레이션·Pi 연결은 B·C 합의 후 | 대시보드 원격 버튼 (지금 "미연동") |
+| 대시보드→로봇 명령 통로 | **2026-12-02 해결 (A)**: db 007 `robot_commands` 적용, Pi가 이동(`nav_*`)·리듬 보행(`rhythm_*`) 처리. F4 안내 시작(`voice_guide_*`)도 2026-12-02 연결 (A). 이전: 없음 (리듬 큐잉 시작/정지, F4 안내 시작). 제안 초안 [proposals/2026-11-30-robot-commands.md](proposals/2026-11-30-robot-commands.md) (`robot_commands` 표 + Pi 조회). 마이그레이션·Pi 연결은 B·C 합의 후 | 대시보드 원격 버튼 (지금 "미연동") |
 | F5 인식 성공률 정의 | 지금은 `accepted / 전체 시도`. 정답 화자를 모르므로 오인식 미반영 → B와 합의 | `daily_speaker` |
 
 ## Supabase 관련
@@ -22,7 +22,7 @@
 | Supabase 요금제 | 무료 플랜은 1주 미사용 시 프로젝트 일시정지 가능, DB 500MB 등 → 시연 일정에 맞춰 확인 | D | 운영 |
 | 대시보드 로그인 방식 | Supabase Auth (이메일 초대 제안), 공개 가입 끄기 | D | RLS (`care_team`) |
 | 004 적용 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-26). pg_cron 동작 확인(연결 끊김 알람 생성). 새 프로젝트는 Realtime이 첫 접속 뒤 초기화돼야 004가 성공 | D | 완료 |
-| 대시보드 → 로봇 명령 통로 | 리듬 큐잉 원격 시작/정지 통로 없음 (설정값만 DB로 전달). 대시보드는 인터페이스+Mock만 있음. 방식(명령 표 + Pi 조회 / Broadcast) 과 안전 조건 합의 필요 | B·C·D | F3, dashboard/progress.md |
+| 대시보드 → 로봇 명령 통로 | **2026-12-02 해결 (A)**: 리듬 시작·정지 연결 (위 행). 이전: 리듬 큐잉 원격 시작/정지 통로 없음 (설정값만 DB로 전달). 대시보드는 인터페이스+Mock만 있음. 방식(명령 표 + Pi 조회 / Broadcast) 과 안전 조건 합의 필요 | B·C·D | F3, dashboard/progress.md |
 | Pi 대기열 상태 보고 | 대시보드에 "동기화 대기 N건"을 보이려면 Pi가 `outbox` 길이를 status에 보내야 함 (`robot_status`에 컬럼 추가 필요) | B·D | 오프라인 표시 |
 | 복약 요일·Pi 설정 반영 | `medication_schedule`에 요일 없음 (요청됨). 추가 시 Pi `fetch_settings`·ESP32 F1도 수정. Pi가 설정을 부팅 때만 가져옴 → 변경 반영 주기 결정 (B) | B·D | F1 |
 | Supabase 보안 점검 경고 | 트리거 함수 3개 `search_path` 미지정(경고), 유출 비밀번호 검사 꺼짐(Auth 설정). 나머지 경고는 설계상 의도 | D | 005 마이그레이션 후보 |
@@ -33,11 +33,8 @@
 
 | 항목 | 현재 상태 | 담당 | 영향 |
 |---|---|---|---|
-| ESP32 포트 1(IIC2) 핀 순서·VCC 전압 | 멀티미터 확인 예정 | C | VL53L1X 배선 |
-| MP3 모듈 I²C 버스 | pinmap은 IIC1(포트 2). F3 테스트에서는 IIC2로도 재생됨 → 실제 연결 포트 확인 | C·D | `MP3_I2C_BUS` |
-| F3 박자음 트랙 번호 | SD 카드에서 박수 소리 트랙 확인 필요 (테스트 때 30 사용) | C·D | `MP3_TRACK_BEAT` |
+| ESP32 포트 2(IIC1) 핀 순서·VCC 전압 | 멀티미터 확인 예정. 2026-12-03: ToF는 포트 2(버스 1), MP3가 포트 1로 정리 (pinmap) | C | VL53L1X 배선 |
 | ESP32 포트 3 핀 순서·VCC 전압 | 실측(2026-11-26, B): 1=GPIO32, 2=GPIO33, 3=GND, 4=5.08V (관찰 방향 기준 임시 번호, [기록](validation/2026-11-26-mechdog-port-validation.md)). 2026-11-28 키트 터치 센서를 포트 3에 연결해 IO33 터치 복약 확인 동작 확인 ([기록](validation/2026-11-28-esp32-serial-reconnection-validation.md) 4-6). 남은 것: 공식 핀맵·커넥터 방향 (레이저는 내부 포트 IO23으로 옮김, D-002) | D | 터치 |
-| 터치 짧은 톡 의미 충돌 | `esp32/mainboard.py`(C)는 톡 = 박자 보행 시작/정지, `esp32/services/touch.py`(D)는 톡 = 복약 확인·3초 = SOS. 같은 센서(IO33) → 하나로 합칠 때 규칙 합의 필요 | C·D | F1·F2·F3 |
 | 터치 최소 시간 `TOUCH_MIN_TAP_MS` | 잠정 80ms. 실측(2026-11-26, D): 1차 정상 톡 100ms 이상·스침 53ms, 2차 무시된 접촉 19~72ms(7번). 60~72ms가 의도한 톡인지 → 어르신 사용 테스트로 재확인 | D | F1 오인식·누락 |
 | ESP32 내부 포트 나머지 핀 용도 | 레이저는 IO23 확정(D-002). 3.62V 핀 1개는 용도 미확인 → 다른 장치 연결 전 확인 | C·B | 내부 포트 |
 | ESP32 내장 Wi-Fi 사용 가능 여부 | `import network` 테스트 예정 | D | Pi 꺼짐 시 알림 경로 |
@@ -60,7 +57,7 @@
 | 로봇 이동 (마커 길찾기) | 설계 초안 [navigation.md](navigation.md), D-012 제안. 다음: M0 실측(§11, 스크립트 `esp32/m0/`, `pi/scripts/marker_test.py`), `nav_move`·`nav_stop` 시리얼 메시지 C·D 검토 | A·C·D | 이동, 카메라 공유(이동 중 마커 / 도착 후 사람) |
 | MechDog 배터리 전압 읽기 | 구현됨 (2026-11-27, `esp32/drivers/battery.py`): `Hiwonder.Battery_power()`(mV) → 6.4V=0%, 8.4V=100%, 8.9V 초과는 외부 전원으로 보고 `null`. 보조배터리로만 시험함(12660 고정) → **LiPo로 켜고 값·변화 확인**, 배터리 스티커(2S/3S) 확인, 멀티미터와 비교. **2026-12-01 (D)**: 전원 스위치를 켠 상태에서도 12660 고정 — ADC(Pin 34) `read()`=4095, `read_uv()`=3,165,000 → 측정 회로 포화. 12660 이상은 "측정 불가"로 표시하도록 수정(`DOG_BATTERY_SATURATED_MV`). 원인(3S 배터리 / 측정선 미연결 / 외부 전원) 미확인 → 배터리 라벨 전압, 멀티미터 값, 배터리 단자 연결 확인 | D | 대시보드 배터리 |
 | MechDog 충전기 없이 `charging` 표시 | 2026-11-28 T3 재검증 중 충전기를 연결하지 않았는데 17:31–17:41 `mode=charging` (17:17에는 `idle`). 외부 전원 판정(8.9V 초과) 실측 전압 미확인. PR #42 "MechDog 충전 감지"(충전기 연결해도 `idle`)와 반대 증상 → 함께 확인. [기록](validation/2026-11-28-esp32-serial-reconnection-validation.md) 5절 | D | 대시보드 모드·충전 표시 |
-| Pi 통신 끊김 시 ESP32 보행 안전 정지 | ESP32는 `hb` 5초 끊김 시 알람만 현장 소리로 바꾸고 보행(`rhythm`)은 계속함. USB만 빠지고 전원이 켜져 있으면 걷던 동작 유지 가능 → 정지 규칙 또는 이동 명령 TTL 결정 ([navigation.md](navigation.md)). [기록](validation/2026-11-28-esp32-serial-reconnection-validation.md) 8절 | C·D | F3 보행·이동 안전 |
+| Pi 통신 끊김 시 ESP32 보행 안전 정지 | **2026-12-02 해결 (A)**: `hb` 5초 끊김·`shutdown` → 리듬 보행 정지 (`esp32/services/rhythm.py` `guard_pi`, 실기기 확인 필요: 보행 중 USB 뽑기). 이전: ESP32는 `hb` 5초 끊김 시 알람만 현장 소리로 바꾸고 보행(`rhythm`)은 계속함. USB만 빠지고 전원이 켜져 있으면 걷던 동작 유지 가능 → 정지 규칙 또는 이동 명령 TTL 결정 ([navigation.md](navigation.md)). [기록](validation/2026-11-28-esp32-serial-reconnection-validation.md) 8절 | C·D | F3 보행·이동 안전 |
 | 시리얼 끊긴 동안 Pi → ESP32 메시지 | 2026-11-28 수정(B)으로 끊긴 동안 보내는 `med_ack`·`pi_low`·`shutdown`·`settings`는 버림 (재연결 뒤 예전 명령 실행 방지). `settings`는 재연결 때 재전송, `shutdown`은 ESP32 `hb` 끊김 판단으로 대체. 음성 복약 확인 구현 시 `med_ack` 재전송 여부 결정 | B·D | F1 음성 확인, Pi 전원 경보 |
 | `robot_tipped` 임계값 | 구현됨 (2026-11-27, `esp32/services/tilt.py`): 45° 이상 1초 → 넘어짐, 30° 미만 2초 → 해제. 정지 자세 실측(바닥 ±0.5°, 옆 -60~-77°, 앞뒤 34°/-42°, 뒤집기 ±178°)으로 정함, 실기기에서 대시보드 알람까지 확인. **보행 중 흔들림은 아직 안 잼** → C와 F3 보행하며 각도 기록 후 조정 | C·D | 넘어짐, 이동 안전 정지 |
 | `move()` 범위 밖 각도 | 위키 범위 -30~30, 원본 코드는 ±40·±50 사용 → 잘림/오류 확인 (M0) | A·C | 걷기 값 |
@@ -83,7 +80,7 @@
 | 충전 중 여부 | 지금 `pi_charging` = 충전기 연결 여부 (실제 충전 중인지와 다를 수 있음, 만충 후에도 true) | D | 대시보드 표시 |
 | 외부 전원 차단 시 종료 여부 | 로봇은 평소 배터리로 주행 → 충전기 뽑을 때마다 종료되면 안 됨. 기본 꺼짐(`PI_SHUTDOWN_ON_POWER_LOSS=false`), 팀 합의 필요 | D·B | `services/power.py` |
 | Pi 안전 종료 잔량 기준 | 임시 10% (5~10% 사이). 부하 테스트 결과로 `pi/app/config.py` 조정 | D·B | 종료 시점 |
-| AI 추론 중 부하 테스트 | 배터리 2개를 따로 본다. **Pi(X1200)**: Hailo 추론 + 카메라 + 마커 인식 10~20분, `vcgencmd get_throttled` 저전압(0x50005 등)·X1200 잔량 감소 속도. **MechDog(LiPo)**: 걷기 시간당 잔량 감소 (서보는 Pi 배터리와 무관) | A·D | 전원, 배터리 정책 |
+| AI 추론 중 부하 테스트 | 배터리 2개를 따로 본다. **Pi(X1200)**: Hailo 추론 + 카메라 + 마커 인식 10~20분, `vcgencmd get_throttled` 저전압(0x50005 등)·X1200 잔량 감소 속도. **MechDog(LiPo)**: 걷기 시간당 잔량 감소 (서보는 Pi 배터리와 무관). **Pi 결과 (2026-12-02, A, `load_test` 20분)**: CPU 18%, throttled 없음, 그러나 **최고 78°C, 잔량 시간당 약 95%p (≈ 1시간)** ([체크리스트 6절](home-test-checklist.md)). **남은 것**: ① 비전 FPS 25 → **20으로 제한** (`VISION_MAX_FPS`, 2026-12-02 A, 판정 규칙은 시간 기준이라 그대로) — 전력·온도 개선 폭은 실기기 미측정 ② 냉각: 케이스 바람길이 막혀 있었음 → 통풍구 뚫기 (A) ③ 완충→앱 종료(10%)까지 실제 사용 시간 ④ 18650 셀 실제 용량 (D-008 사양 대비) ⑤ MechDog 걷기 | A·D | 전원, 배터리 정책 |
 | 마이크 입력 볼륨 | 원인 확인됨 (2026-11-27): ALSA Mic Capture Volume이 낮았음 → 80% + `sudo alsactl store` ([setup.md](setup.md) 2-7). B 쪽 Pi에서도 같은 설정 적용·확인. 녹음 후 숫자 증폭은 쓰지 않음. **B 장비 확인 (2026-11-27–29)**: 100%(8191)에서도 입력이 작고 고주파 잡음 (PR #30) → 2026-11-27 미팅에서 B는 새 마이크를 받고, 그 전까지 임시 소프트웨어 증폭으로 개발하기로 함 ([D-014](decisions.md)). 지금 B Pi 믹서는 100%. 증폭을 공통 코드에 설정으로 둘지는 **제안(합의 전)**. **2026-11-30 교체 개체 검증**: 교체받은 AB13X도 개선 없음 → B는 기존 AB13X·ALSA 100%·개인 `.env`의 `MIC_GAIN=5`로 개발, 추가 마이크 구매·실험 안 함 ([검증 기록](validation/2026-11-30-mic-replacement-validation.md)). 최종 기준 볼륨은 A 장비에서 정함 | B | 음성 명령, F4, F5 |
 | 마이크 거리별 인식 | 30cm 목소리·잡음 차이 약 20dB(양호). 1~2m는 예상 5~15dB로 부족할 수 있음 → 1m·2m 실측 + Vosk 인식률 시험. 부족하면 ① 마이크를 팬·서보에서 떨어뜨리기 ② 원거리용 마이크(회의용 USB·마이크 배열) ③ 음성 명령 때 로봇이 1m 안으로 다가가기. **미완료.** B 장비는 수음이 약해 거리별 평가가 어려움 (2026-11-30 검증) → 최종 A 장비에서 실측 (D-014) | B (+A 이동) | 음성 명령, 장비 |
 | F4 dB 보정 순서 | **보류 (D-016, F4 안내형으로 변경)**. 이전 내용: 입력 볼륨(80%)을 고정한 **뒤에** 소음계로 `calibration_offset_db` 결정. 볼륨을 바꾸면 다시 보정 → 마이크·장비가 바뀌면 다시 보정. 제안(D-014): 측정은 증폭·잡음 제거·AGC **전** 원본 신호로. 소음계 확보 미정 | B | F4 발성 훈련 |
@@ -93,8 +90,8 @@
 | VAD·F5 실행 방식 | **VAD 결정 (2026-11-30, B)**: onnxruntime 1.32.0 + Silero v6.2.3 ONNX ([setup.md](setup.md#silero-vad-모델-음성-phase-4-b-2026-11-30)). **F5 남음**. 이전 내용: onnxruntime / torch 중 미정 (`environment.yml` TODO). 정하면 `environment.yml` 추가·팀 공지, Pi는 필요한 패키지만 개별 설치 | B | Silero VAD, ECAPA-TDNN, Pi 메모리 |
 | 보행 중 "멈춰" 인식 | **결정 (2026-11-30, C 협의, [D-015](decisions.md))**: 보행 중에도 "출발"·"멈춰"를 수신한다. 정지 조건은 F4 dB 측정에만 적용. 음성 "출발"의 BPM은 `target_bpm`. **남은 것**: 보행 중 "출발" 재수신 처리 방식(Phase 5 검토, C와), 보행 중 소음에서 인식률·오인식 검증. 안전 명령은 오인식 검증 전 동작 연결 안 함 (D-014 원칙 유지). (이전 기록: "음성 인식은 서보 정지 상태에서만" 규칙과 충돌, 허용 여부 미정) | A·B·C·D | F3, 안전 규칙 |
 | 음성 듣는 방식 | 항상 듣기 / 호출어 / 특정 상황에서만 미정. 비전(Hailo)과 동시 실행 시 CPU 부담·오인식 위험 확인 필요 | A·B | 음성 명령, Pi 부하 |
-| 음성 명령 → 동작 연결 | 명령어는 지금 문서의 "도와줘"·"출발/걷자"·"멈춰/멈춰 주세요"·"잘게"만. 연결 대상: "도와줘" → `voice` 알람과 오인식 대책(D), "출발/걷자"·"멈춰" → `walk`·`stop`(C), "잘게" → 위 "취침 선언 입력"(A). 음성 복약 확인 단어 미정·`med_ack` 재전송은 위 "시리얼 끊긴 동안" 행(D). 안전 명령은 오인식 검증 전 연결하지 않음 (PR #30 §11) | B·A·C·D | F2·F3·F1, 취침 선언 |
-| F4 안내형 준비 | D-016. **완료 (2026-11-30, D)**: ESP32 `sound` 처리, Pi 안내 서비스 `services/voice/f4_guide.py`, 대시보드 F4 카드. **남은 것**: 안내 문구 MP3 파일(SD 카드)과 트랙 번호(`F4_GUIDE_TRACK_*`)·안내 길이 실측, 시작 트리거·`pi.main` 연결과 안내 중 마이크 입력 무시(`mic_guard_active()`) 반영(B) | D·C (+B) | F4, 대시보드 |
+| 음성 명령 → 동작 연결 | 명령어는 지금 문서의 "도와줘"·"출발/걷자"·"멈춰/멈춰 주세요"·"잘게"만. 연결 대상: "도와줘" → `voice` 알람과 오인식 대책(D), "출발/걷자"·"멈춰" → `walk`·`stop`(C), "잘게" → 위 "취침 선언 입력"(A). 음성 복약 확인 단어 미정·`med_ack` 재전송은 위 "시리얼 끊긴 동안" 행(D). 안전 명령은 오인식 검증 전 연결하지 않음 (PR #30 §11). **2026-12-02 (B, 팀장 요청)**: "출발/걷자"→`walk`·"멈춰"→`stop` 코드 연결, `VOICE_COMMANDS_ENABLED` 기본 false라 켜기 전엔 동작 없음. "멈춰" 오인식·미인식 검증 기준과 켜는 시점은 C·D 협의 필요, SOS 미연결 ([기록](validation/2026-12-02-voice-command-actions-validation.md)). **2026-12-02 (A)**: "잘게" → `vision.set_sleep_mode(True)` 연결, `SLEEP_HOURS` 안에서만 (비면 무시). 대시보드 "취침 선언됨" 표시는 D 협의 **2026-12-02 (A)**: "도와줘" → **10초 안 두 번**이면 위급 알람 `voice` (첫 번째에 ESP32 `cue sos_again` 부저 삐삐, "도와줘 도와줘" 한 발화는 바로). `VOICE_COMMANDS_ENABLED`가 켜져 있어야 동작. 음성 복약 확인 단어는 미정. | B·A·C·D | F2·F3·F1, 취침 선언 |
+| F4 안내형 준비 | D-016. **완료 (2026-11-30, D)**: ESP32 `sound` 처리, Pi 안내 서비스 `services/voice/f4_guide.py`, 대시보드 F4 카드. **남은 것**: 안내 문구 MP3 파일(SD 카드, 정윤 님)과 트랙 번호(`F4_GUIDE_TRACK_*`)·안내 길이 실측. 시작 트리거·`pi.main` 연결·안내 중 마이크 무시는 2026-12-02 연결 (A) | D·C (+B) | F4, 대시보드 |
 | F4 시도·성공 정의 | **보류 (D-016)**. 이전 내용: 지속 발성 시간, 시도 1회·성공(`target_db` 도달 기준) 정의 미정. 대시보드 표시 방식이 바뀌면 D와 협의 | B (+D) | `voice_sessions`, `daily_voice` |
 | F5 등록 시작·등록 수 | 화자 등록을 어디서 시작할지(대시보드 API 없음), `speaker_stats.registered_count` 갱신 형식(`api_schemas.py`에 없음) | B·D | F5, `speaker_stats` |
 | 개발용 음성 녹음 | "음성 원본 저장 금지" 규칙과 개발·검증용 녹음(PR #30은 레포 밖에 녹음 보관)의 허용 범위 미정. 정하기 전에는 저장 없이 메모리에서만 처리 | 전원 | 음성 검증 방법 |
@@ -104,5 +101,4 @@
 | ESP32 USB 분리 시 Pi 앱 종료 | 2026-11-28 실기기 확인: USB 분리·MechDog 전원 끔 → `esp32_serial.read_message()`의 `SerialException`이 `pi/main.py`에서 처리되지 않아 앱 종료 (재현 2회). 기대: 앱 유지 + `esp32_ok=false` 보고 + 재연결. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 5-1·6-1 | B | 대시보드 연결 표시, Pi 기능 전체 |
 | MechDog 충전 감지 | 2026-11-28 실기기 확인: 충전기 연결해도 `mode=idle`·잔량 숫자 유지 → #40 "충전 중" 표시 안 됨. 8900mV 기준 미달 추정(mV 미측정). 배터리 %가 2초 사이 10%p 이상 흔들림. [검증 기록](validation/2026-11-28-dashboard-integration-validation.md) 4-3·6-2. **2026-11-30 (D)**: % 흔들림은 중앙값·히스테리시스로 수정(실기기 재확인 필요). 충전은 전압으로만 추정 중이라 근본적으로 불확실 → **필요한 데이터**: ① 충전기 연결 시·분리 시·만충 시 `status.dog_battery_mv` 실측 (진단 필드 추가함), ② 충전 회로의 충전 상태 신호(충전 IC STAT 핀 또는 충전 단자 전압 감지)를 읽을 수 있는지 Hiwonder 회로도·위키 확인, ③ 가능하면 `status.dog_charging`(bool) 별도 필드 + `robot_status` 열 (serial·DB·Pi 함께 변경, B와 합의). 그 전까지 대시보드는 "충전 중 (외부 전원 감지)"로만 표시 | D | 대시보드 충전·배터리 표시, `battery_low` |
 | F4 안내 MP3 문구·번호 | 정할 것: 파일 번호(`F4_GUIDE_TRACK_*`), 문구, 횟수·발성 대기·쉬기 시간, 안내 음성 길이(`F4_GUIDE_PROMPT_S`, 마이크 무시 구간), 시작 트리거(음성·대시보드·터치). 성공·재시도 문구는 측정형(보류)에서만. 목록: [dashboard/progress.md](../dashboard/progress.md) 2026-11-30 절 | B·C·D | F4 |
-| 리듬 큐잉 고정 박자 | 대시보드 박자 조절 제거 (2026-11-30). 고정값 미정: `esp32/mainboard.py` `RHYTHM_BPM=50`, `esp32/config.py` `BPM_DEFAULT=96`, DB `settings.target_bpm` 기본 96·CHECK 80~110, Pi `sm.walk` 80~110. 50이면 DB·Pi 범위와 충돌. 음성 "출발"은 `target_bpm`을 쓰기로 함(D-015) → 확정되면 `dashboard/static/js/model.js` `RHYTHM_FIXED_BPM`과 로봇 값을 같게 | C (+D) | F3 |
 | 복약 OFF 경계 상황 | ① 알림 중(pending)인 복약을 OFF로 바꿔도 그 회차는 30분 뒤 미확인이 될 수 있음 (ESP32가 진행 중 대기를 유지). ② Pi가 부팅 때 인터넷이 없어 설정을 못 받으면 ESP32는 기본 시각(`MED_TIMES_DEFAULT` 4개)으로 알림 → 대시보드에서 OFF여도 울릴 수 있음. 동작 방식 결정 필요 | D (+B) | F1 |

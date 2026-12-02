@@ -109,6 +109,14 @@ class Settings:
     # (.env SENSE_VOICE_MODEL_DIR, 상대 경로면 model_dir 기준)
     sense_voice_model_dir: Path | None = None
     vad_state_reset: bool = True            # 발화 끝·조용한 동안 모델 state 초기화 (services/voice/vad.py 설명)
+    # 음성 명령 인식 위치 (adapters/remote_stt.py create_recognizer). local = Pi SenseVoice (기본),
+    # remote = PC STT 서버 (pc/stt_server/README.md). remote 실패 시 명령 미실행, Pi 모델로 바꾸지 않음
+    stt_backend: str = "local"
+    stt_server_url: str | None = None      # remote 서버 주소 (.env STT_SERVER_URL, 예: ws://192.168.0.10:6006)
+    stt_timeout_s: float = 2.0             # remote 연결·응답 각각의 최대 대기
+    # 음성 명령 → ESP32 walk·stop 연결 (controllers/voice_controller.py, Phase 7 일부). 기본 false = 마이크를 열지 않음.
+    # 켜도 "출발/걷자"→walk, "멈춰/멈춰 주세요"→stop만. 담당자 협의·안전 조건 확인 전에는 켜지 않는다 (docs/features.md Phase 7)
+    voice_commands_enabled: bool = False
     mic_stall_timeout_s: float = 1.0        # 스트림이 열려 있어도 이 시간 동안 입력이 없으면 끊김으로 봄 (USB 분리 직후 CPU 100% 구간을 줄이려고 짧게)
 
     # ── 비전 F6·F7 (docs/features.md "F6·F7 비전 계획") ──
@@ -216,6 +224,8 @@ class Settings:
     nav_angle_step_deg: int = 5        # 각도를 5° 단위로 (0.2초마다 1°씩 바뀌면 걸음이 흔들림, 2026-11-30 실기기)
     nav_stop_side_px: float = 200.0     # 마커 한 변이 이 px 이상이면 도착 (15cm 마커 약 60cm, B 측정 기준 추정)
     nav_stop_cm: float = 60.0           # MARKER_SIZE_CM·CAMERA_FOCAL_PX가 있으면 거리로 도착 판단
+    nav_near_done: float = 0.85         # 도착 크기의 85%(200px → 170px) 이상에서 놓치면 도착으로 봄. 0이면 끔
+                                        # 실기기 2026-12-02: 178·183·200px에서 놓친 뒤 뒤로·비켜 가기·한 바퀴 반복
     nav_lost_s: float = 1.5             # 마커를 이만큼 못 보면 "놓침" (그동안은 멈춰서 기다림)
     nav_search_turn_deg: float | None = 30.0   # 마커를 1.5초 못 보면 제자리에서 이 각도로 돌며 찾기 (마지막으로 본 쪽으로). None = 끔
     nav_search_s: float = 47.0          # 한 번 둘러보기(제자리 회전) 시간 = 한 바퀴. 실측 2026-12-01 A: move(0, ±30) 한 바퀴 47초 (≈ 7.7°/s)
@@ -237,6 +247,16 @@ class Settings:
                                         # 50cm 밖 물체도 다가가다 30cm가 되면 비켜 간다 (A 요청 2026-12-01). None이면 ESP32 정지만
     nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
+    # M6 앱 이동 (대시보드 robot_commands, controllers/nav_controller.py). false면 명령을 가져오지 않음 (.env NAV_APP_ENABLED)
+    nav_app_enabled: bool = True
+    # M5 줄인 버전: 방에 도착하면 제자리에서만 돌며 사람 지켜보기 (걷지 않음). 대시보드 설정 watch_after_arrival로도 끔
+    nav_watch_enabled: bool = True          # .env NAV_WATCH_ENABLED (false면 기능 자체를 끔)
+    nav_watch_max_deg: float = 90.0         # 마커 방향 기준 좌우 최대 회전 (다음 길찾기 때 마커를 빨리 다시 찾게)
+    nav_watch_rescan_s: float = 300.0       # 사람이 안 보이면 이만큼마다 한 번 둘러보기 (계속 돌면 서보 열·배터리)
+    voice_guide_commands_enabled: bool = True   # 대시보드 F4 발성 안내 시작·멈춤 (robot_commands voice_guide_*). MP3 번호 없으면 no_sound
+    rhythm_commands_enabled: bool = True   # 대시보드 리듬 보행 시작·정지 (robot_commands rhythm_*). .env RHYTHM_COMMANDS_ENABLED
+    nav_poll_s: float = 2.0             # 대시보드 명령 가져오기 주기 (별도 스레드)
+    nav_lost_alert_s: float = 420.0     # 지도 마커를 이만큼(7분) 못 보면 멈춤 + "길 잃음" 알람 (A 결정 2026-12-02, .env NAV_LOST_ALERT_S)
 
     # 주기 (docs/api.md)
     status_interval_s: float = 2.0
@@ -244,6 +264,9 @@ class Settings:
     pose_topic: str = "robot:pose"
     # 비전 루프 (pi/main.py → controllers/vision_controller.py). false면 카메라·Hailo를 열지 않음 (.env VISION_ENABLED)
     vision_enabled: bool = True
+    # 비전 처리 최대 FPS (.env VISION_MAX_FPS, 0이면 제한 없음 = 카메라 속도 약 25). 판정 규칙은 모두 시간 기준이라 FPS와 무관.
+    # 2026-12-02 A: load_test 20분 25 FPS에서 최고 78°C·배터리 시간당 약 95%p → 20으로 낮춤 (전력·발열 감소)
+    vision_max_fps: float = 20.0
     # 자세 Realtime Broadcast (0.4초). Broadcast 메시지 수가 무료 한도를 넘을 수 있어 끌 수 있게 (.env POSE_BROADCAST,
     # docs/todo.md "포즈 Broadcast 메시지 수"). 꺼도 낙상·무움직임 알람은 그대로 감
     pose_broadcast: bool = True
@@ -303,6 +326,11 @@ def load_settings(env_file: Path | None = None) -> Settings:
         queue_path=Path(env.get("PD_DOG_QUEUE_PATH") or data_dir / "outbox.db"),
         log_dir=Path(env.get("PD_DOG_LOG_DIR") or data_dir / "logs"),
         nav_home_map=Path(env.get("NAV_HOME_MAP") or data_dir / "home_map.yaml"),
+        nav_app_enabled=_bool(env.get("NAV_APP_ENABLED"), default=True),
+        rhythm_commands_enabled=_bool(env.get("RHYTHM_COMMANDS_ENABLED"), default=True),
+        voice_guide_commands_enabled=_bool(env.get("VOICE_GUIDE_COMMANDS_ENABLED"), default=True),
+        nav_watch_enabled=_bool(env.get("NAV_WATCH_ENABLED"), default=True),
+        nav_lost_alert_s=_float(env.get("NAV_LOST_ALERT_S"), 420.0),
         model_dir=model_dir,
         pose_hef=pose_hef,
         marker_size_cm=_opt_float(env.get("MARKER_SIZE_CM")),
@@ -312,6 +340,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_hflip=_bool(env.get("CAMERA_HFLIP"), default=False),
         camera_vflip=_bool(env.get("CAMERA_VFLIP"), default=False),
         vision_enabled=_bool(env.get("VISION_ENABLED"), default=True),
+        vision_max_fps=_float(env.get("VISION_MAX_FPS"), 20.0),
         pose_broadcast=_bool(env.get("POSE_BROADCAST"), default=True),
         mic_device=(env.get("MIC_DEVICE") or "").strip() or None,
         mic_sample_rate=_opt_int(env.get("MIC_SAMPLE_RATE")),
@@ -325,6 +354,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vad_max_utterance_s=_float(env.get("VAD_MAX_UTTERANCE_S"), 6.0),
         vad_state_reset=_bool(env.get("VAD_STATE_RESET"), default=True),
         sense_voice_model_dir=sense_voice_model_dir,
+        stt_backend=(env.get("STT_BACKEND") or "local").strip().lower(),
+        stt_server_url=(env.get("STT_SERVER_URL") or "").strip() or None,
+        stt_timeout_s=_float(env.get("STT_TIMEOUT_S"), 2.0),
+        voice_commands_enabled=_bool(env.get("VOICE_COMMANDS_ENABLED"), default=False),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
         f4_guide_track_start=_opt_int(env.get("F4_GUIDE_TRACK_START")),

@@ -23,8 +23,8 @@ function conflictIfEmpty(rows){
 export class SupabaseStore {
   constructor(cfg){
     this.mode = "supabase";
-    // 원격 명령 통로 없음 (PROJECT_PLAN.md 1-3 #9). 제안: docs/proposals/2026-11-30-robot-commands.md (팀 합의 전)
-    this.capabilities = {demo: false, rhythmCommands: false, voiceGuideCommands: false};
+    // 명령 통로 robot_commands (db 007): 로봇 이동(nav)·리듬 보행(rhythm)·F4 발성 안내(voice_guide)를 Pi가 처리
+    this.capabilities = {demo: false, rhythmCommands: true, voiceGuideCommands: true, navCommands: true};
     this.sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
       auth: {persistSession: true, autoRefreshToken: true},
       global: {fetch: fetchWithTimeout},
@@ -88,13 +88,13 @@ export class SupabaseStore {
 
   // ── 설정 (settings 단일 행, 컬럼 단위 권한: target_bpm·target_db·follow_limit_cm) ──
   async getSettings(){
-    return this._q(this.sb.from("settings").select("target_bpm,target_db,follow_limit_cm,updated_at").eq("id", 1).single());
+    return this._q(this.sb.from("settings").select("target_bpm,target_db,follow_limit_cm,watch_after_arrival,updated_at").eq("id", 1).single());
   }
   /** expectedUpdatedAt: 화면이 불러온 updated_at. 그사이 다른 보호자가 저장했으면 덮어쓰지 않고 PD_CONFLICT (다중 사용자) */
   async updateSettings(patch, expectedUpdatedAt){
     let qb = this.sb.from("settings").update(patch).eq("id", 1);
     if (expectedUpdatedAt !== undefined) qb = expectedUpdatedAt === null ? qb.is("updated_at", null) : qb.eq("updated_at", expectedUpdatedAt);
-    return conflictIfEmpty(await this._q(qb.select("target_bpm,target_db,follow_limit_cm,updated_at")));
+    return conflictIfEmpty(await this._q(qb.select("target_bpm,target_db,follow_limit_cm,watch_after_arrival,updated_at")));
   }
 
   // ── 복약 일정 (medication_schedule: time_of_day·name·enabled, 1~8개는 DB가 막음) ──
@@ -132,7 +132,58 @@ export class SupabaseStore {
     return {close: () => { closed = true; if (ch) this.sb.removeChannel(ch); }};
   }
 
-  // ── 리듬 큐잉 원격 명령: 통로 미연동 (실제로 보낸 것처럼 꾸미지 않음) ──
-  async sendRhythmCommand(){ return {ok: false, error: "not_connected"}; }
-  async sendVoiceGuideCommand(){ return {ok: false, error: "not_connected"}; }
+  // ── 로봇 이동 (M6, db 007 robot_commands·robot_rooms) ──
+  /** 로봇 지도의 방 이름 목록 [{key, label}] (Pi가 시작할 때 올림. 마커 번호·지도 구조는 없음) */
+  async listRooms(){ return this._q(this.sb.from("robot_rooms").select("key,label").order("sort")); }
+  async navCommand(id){
+    return this._q(this.sb.from("robot_commands").select("id,kind,target,status,error,requested_at,finished_at")
+      .eq("id", id).maybeSingle());
+  }
+  /** 가장 최근 이동 명령 (다른 보호자가 보낸 것도 보이게) */
+  async latestNavCommand(){
+    return this._q(this.sb.from("robot_commands").select("id,kind,target,status,error,requested_at,finished_at")
+      .eq("kind", "nav_go").order("requested_at", {ascending: false}).limit(1).maybeSingle());
+  }
+  /** cmd: "go" | "stop". 로봇이 가져갈 때까지(최대 약 15초) 기다린다. 반환 {ok, id?, error?, row?} */
+  async sendNavCommand(cmd, {target = null} = {}){
+    const kind = cmd === "go" ? "nav_go" : cmd === "stop" ? "nav_stop" : null;
+    if (!kind) return {ok: false, error: "rejected"};
+    return this._requestCommand(kind, target, row => row.status !== "pending");   // 이동은 sent(시작)면 성공
+  }
+  /** rpc request_robot_command → 행 상태를 1초마다 확인. doneWhen(row)이면 끝. 반환 {ok, id?, error?, row?} */
+  async _requestCommand(kind, target, doneWhen){
+    let id;
+    try{ id = await this._q(this.sb.rpc("request_robot_command", {p_kind: kind, p_target: target})); }
+    catch(e){
+      const m = String(e?.message || "");
+      if (/busy/.test(m)) return {ok: false, error: "duplicate"};
+      if (/forbidden|permission/i.test(m)) return {ok: false, error: "forbidden"};
+      if (/bad_/.test(m)) return {ok: false, error: "rejected"};
+      return {ok: false, error: /fetch|network|timeout/i.test(m) ? "network" : "rejected"};
+    }
+    for (let i = 0; i < 20; i++){
+      await new Promise(r => setTimeout(r, 1000));
+      let row;
+      try{ row = await this.navCommand(id); }catch(e){ continue; }
+      if (!row || !doneWhen(row)) continue;
+      if (row.status === "expired") return {ok: false, id, error: "expired", row};
+      if (row.status === "failed") return {ok: false, id, error: row.error || "rejected", row};
+      return {ok: true, id, row};                    // sent(이동 시작) 또는 done
+    }
+    return {ok: false, id, error: "timeout"};
+  }
+
+  // ── 리듬 큐잉 원격 명령 (robot_commands rhythm_*): 박자는 로봇이 설정 target_bpm을 씀 (bpm 인자는 보내지 않음) ──
+  /** ESP32가 받았는지(done/failed)까지 기다린다 (Pi 2초 조회 + ESP32 응답, 보통 2~4초) */
+  async sendRhythmCommand(cmd){
+    const kind = cmd === "start" ? "rhythm_start" : cmd === "stop" ? "rhythm_stop" : null;
+    if (!kind) return {ok: false, error: "rejected"};
+    return this._requestCommand(kind, null, row => ["done", "failed", "expired"].includes(row.status));
+  }
+  /** F4 발성 안내 시작·멈춤 (robot_commands voice_guide_*). 시작하면 Pi가 바로 done (안내는 몇 분), 못 하면 failed + 이유 */
+  async sendVoiceGuideCommand(cmd){
+    const kind = cmd === "start" ? "voice_guide_start" : cmd === "stop" ? "voice_guide_stop" : null;
+    if (!kind) return {ok: false, error: "rejected"};
+    return this._requestCommand(kind, null, row => ["done", "failed", "expired"].includes(row.status));
+  }
 }

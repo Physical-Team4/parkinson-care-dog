@@ -34,6 +34,6 @@
 |---|---|---|
 | 🤖 1 | Supabase 모드 + Pi·MechDog 연결 상태로 [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) 3절 체크리스트 | 전원 (D 진행) |
 | 🤖 2 | 결과에 맞게 `model.js FEATURES` 구현 단계 고치기 | D |
-| 🗣️ 3 | 고정 박자 값, F4 음성 파일 번호, 원격 명령 통로, 센서 상태 필드 | C · B·C·D · B·C·D · A·B·C·D |
+| 🗣️ 3 | F4 안내 MP3 파일·번호, 센서 상태 필드 (고정 박자·명령 통로·터치 규칙은 12-03 해결: D-023, robot_commands) | B·C·D · A·B·C·D |
 | 4 | 발표 시연 순서에 맞춰 시연 대본 고치기 (화면 구성이 바뀜) | D |
 | 5 | 휴대폰 실제 기기에서 한 번 보기 (Safari·Android) | D |

@@ -162,7 +162,7 @@ test("validateDose: 형식·중복·이름 길이·최대 8개", () => {
 test("rhythmStartBlock: 팀 안전 조건 (범위·연결·ESP32·넘어짐·배터리)", () => {
   const ok = {status: {esp32_ok: true, robot_tipped: false, mode: "idle", dog_battery_pct: 60}, online: true};
   assert.equal(M.rhythmStartBlock(ok, 96), null);
-  assert.match(M.rhythmStartBlock(ok, 120), /80~110/);
+  assert.match(M.rhythmStartBlock(ok, 120), /50~110/);
   assert.match(M.rhythmStartBlock({...ok, online: false}, 96), /연결/);
   assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, esp32_ok: false}}, 96), /ESP32/);
   assert.match(M.rhythmStartBlock({...ok, status: {...ok.status, robot_tipped: true}}, 96), /넘어져/);
@@ -184,15 +184,16 @@ test("voiceGuideStartBlock: 대기·충전 중에만 F4 안내 시작", () => {
   assert.match(M.voiceGuideStartBlock({...ok, status: {...ok.status, esp32_ok: false}}), /ESP32/);
 });
 
-test("F4 설정: 안내형(D-016)이 기본, 보정 전 dB 표시 / 고정 BPM은 팀 확정 전 null", () => {
+test("F4 설정: 안내형(D-016)이 기본, 보정 전 dB 표시 / 고정 BPM 50 (D-023)", () => {
   assert.equal(M.F4.mode, "guide");
   assert.equal(M.F4.calibrated, false);
-  assert.equal(M.RHYTHM_FIXED_BPM, null);
+  assert.equal(M.RHYTHM_FIXED_BPM, 50);
   assert.match(M.errorMessage({code: "PD_CONFLICT"}), /다른 보호자/);
 });
 
 test("validSetting: DB CHECK 범위와 같음", () => {
-  assert.ok(M.validSetting("target_bpm", 80) && M.validSetting("target_bpm", 110));
+  assert.ok(M.validSetting("target_bpm", 50) && M.validSetting("target_bpm", 110));
+  assert.ok(!M.validSetting("target_bpm", 49));
   assert.ok(!M.validSetting("target_bpm", 111) && !M.validSetting("target_bpm", 95.5));
   assert.ok(M.validSetting("follow_limit_cm", 300) && !M.validSetting("follow_limit_cm", 40));
   assert.ok(!M.validSetting("unknown", 1));
@@ -222,4 +223,25 @@ test("navigating: 화면 이름 '이동 중', 이동 중에는 원격 보행 시
   assert.equal(M.MODE_LABEL.navigating, "이동 중");
   const robot = {status: {esp32_ok: true, mode: "navigating", robot_tipped: false}, online: true, delayed: false};
   assert.match(M.rhythmStartBlock(robot), /이동 중/);
+});
+
+test("로봇 이동 (M6): 시작 조건·결과 문장·길 잃음 알람 이름", () => {
+  const live = st => ({status: {esp32_ok: true, mode: "idle", dog_battery_pct: 80, ...st}, online: true, delayed: false});
+  assert.equal(M.navStartBlock(live(), ""), "갈 방을 고르세요");
+  assert.equal(M.navStartBlock(live(), "bedroom"), null);
+  assert.match(M.navStartBlock(live({mode: "walking"}), "bedroom"), /보행/);
+  assert.match(M.navStartBlock(live({mode: "navigating"}), "bedroom"), /이미 이동/);
+  assert.match(M.navStartBlock(live({robot_tipped: true}), "bedroom"), /넘어져/);
+  assert.match(M.navStartBlock({status: null, online: false}, "bedroom"), /연결/);
+  const rooms = [{key: "bedroom", label: "안방"}];
+  const v = (o) => M.navResultView({id: 1, kind: "nav_go", target: "bedroom", status: "sent", error: null, ...o}, rooms);
+  assert.match(v({}).text, /안방.*이동 중/);
+  assert.equal(v({}).done, false);
+  assert.match(v({status: "done"}).text, /도착/);
+  assert.match(v({status: "done", error: "cancelled"}).text, /멈췄어요/);
+  assert.match(v({status: "failed", error: "lost"}).text, /7분/);
+  assert.match(v({status: "failed", error: "sleep_hours"}).text, /취침/);
+  assert.match(v({status: "expired"}).text, /가져가지 않았어요/);
+  assert.equal(M.kind("nav_lost").level, "warn");
+  assert.match(M.kind("nav_lost").name, /길 잃음/);
 });

@@ -28,6 +28,7 @@ class HomeMap:
     markers: dict[int, MapMarker]
     links: dict[int, dict[int, str | None]] = field(default_factory=dict)   # from → {to: turn 힌트}
     rooms: dict[str, int] = field(default_factory=dict)
+    room_labels: dict[str, str] = field(default_factory=dict)   # 대시보드 버튼 이름 (없으면 키). 지도 구조는 안 올림
 
     @classmethod
     def from_dict(cls, data: dict) -> HomeMap:
@@ -50,11 +51,15 @@ class HomeMap:
             links[a][b] = turn
             links[b].setdefault(a, e.get("back_turn"))       # 반대 방향 힌트 (선택)
         rooms: dict[str, int] = {}
-        for name, mid in (data.get("rooms") or {}).items():
-            if int(mid) not in markers:
+        labels: dict[str, str] = {}
+        for name, v in (data.get("rooms") or {}).items():
+            # 방: 마커 번호, 또는 {marker: 번호, label: 표시 이름} (M6 대시보드 버튼)
+            mid = v.get("marker") if isinstance(v, dict) else v
+            if mid is None or int(mid) not in markers:
                 raise ValueError(f"rooms.{name}가 markers에 없는 번호: {mid}")
             rooms[str(name)] = int(mid)
-        return cls(markers, links, rooms)
+            labels[str(name)] = str(v.get("label") or name) if isinstance(v, dict) else str(name)
+        return cls(markers, links, rooms, labels)
 
     @classmethod
     def load(cls, path: Path) -> HomeMap:
@@ -94,6 +99,10 @@ class HomeMap:
         while prev[path[-1]] is not None:
             path.append(prev[path[-1]])
         return path[::-1]
+
+    def room_list(self) -> list[dict]:
+        """대시보드용 방 목록 [{key, label}] (지도 순서). 마커 번호·연결은 넣지 않는다."""
+        return [{"key": k, "label": self.room_labels.get(k, k)} for k in self.rooms]
 
     def turn_hint(self, a: int, b: int) -> str | None:
         return self.links.get(a, {}).get(b)

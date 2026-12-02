@@ -23,13 +23,14 @@
 | t | 필드 | 설명 | 담당 |
 |---|---|---|---|
 | `hb` | — | 하트비트, 1초마다 | B |
-| `walk` | `bpm` (80~110) | F3 박자 보행 시작 ("출발/걷자"). 음성으로 시작할 때 `bpm`은 대시보드 설정 `target_bpm` (2026-11-30 C 협의) | C |
+| `walk` | `bpm` (50~110, 기본 50, D-023) | F3 박자 보행 시작 ("출발/걷자"). 음성으로 시작할 때 `bpm`은 대시보드 설정 `target_bpm` (2026-11-30 C 협의) | C |
 | `stop` | — | 보행·박자 정지 ("멈춰", 보행 중에도 음성으로 수신). F4 dB 측정 전에도 보냄. `ack`는 명령 실행 확인이며 물리적 정지 완료가 아님 (완전 정지까지 약 1초 더, 2026-11-30 D) → F4 측정은 실제 정지 확인 후 (D-015) | C |
 | `bpm` | `bpm` | 박자 변경 | C |
 | `laser` | `on` (bool) | 레이저 강제 켜기/끄기 (기본은 박자 연동) | C |
 | `settings` | `med_times` (["HH:MM", ...] 0~8개), `bpm`, `follow_limit_cm`, `now` ("HH:MM:SS", Pi 현지 시각) | 대시보드 설정 전달. 부팅·변경 시. **모든 필드 선택** — 있는 것만 반영. `med_times: []`이면 복약 알림 없음. `now`는 ESP32 시계 맞추기용(ESP32에는 시계가 없음) → 부팅 때 + **10분마다** `{"t":"settings","now":...}`만 보내도 됨 (2026-11-27 추가). Pi 구현 `pi/app/services/settings_sync.py`: ESP32 status가 끊겼다 다시 오면(로봇 재부팅) 바로 전체 재전송, 대시보드 설정은 20초마다 확인해 바뀌면 전송, 인터넷이 끊겨도 시계는 보냄 | D |
 | `med_ack` | `due` ("HH:MM") | 음성으로 복약 확인됨. 또 Pi가 이미 확인을 받은 복약을 로봇이 다시 알리면(로봇 재부팅) Pi가 보내 바로 끝냄 | D |
 | `sound` | `track` (int) | MP3 재생. F4 발성 훈련 안내에도 사용 (D-016, ESP32 처리 구현됨 2026-11-30) | D |
+| `cue` | `what`: `"sos_again"` | 짧은 현장 신호 (2026-12-02 A). 음성 "도와줘"를 한 번 들음 → "한 번 더 말하면 위급 알람": MP3 `MP3_TRACK_SOS_AGAIN`, None이면 부저 삐삐 (`SOS_AGAIN_BEEP_TONES`). 모르는 `what`은 `err "bad cue"` | A |
 | `pi_low` | `pct` (int) | Pi 배터리 20% 미만 (값은 `pi/app/config.py`). 한 번만 보내고, 회복·충전 후 다시 내려가면 또 보냄. ESP32는 "충전해 주세요" 소리 1번 (`MP3_TRACK_PI_LOW`, None이면 내장 부저) | B·D |
 | `shutdown` | `reason` (`"battery"` / `"power_loss"`) | Pi가 곧 안전 종료. ESP32는 종료 소리 1번 (`MP3_TRACK_SHUTDOWN`, None이면 부저) + **받는 즉시 Pi 무응답으로 처리** → 이후 `touch_sos`·`med_missed`는 현장 경보 (D-001). 꺼지는 중에 `hb`가 더 와도 무응답 유지, `hb`가 5초 넘게 끊겼다가 다시 오면(재부팅) 정상 | B·D |
 
@@ -55,7 +56,7 @@
 - F3 리듬 큐잉 (`esp32/services/rhythm.py`, 2026-12-01 C):
   - `walk`를 받으면 뒤 ToF가 있을 때 먼저 `paused`로 사람을 기다린다 (박자음·레이저는 계속). 사람이 `follow_limit_cm` 안에 `FOLLOW_FOUND_CONFIRM_MS` 이어지면 `walking`.
   - 걷다가 `FOLLOW_LOST_CONFIRM_MS` 동안 사람이 없으면 `paused` (`stop_count` +1), 다시 나타나면 `walking` (`restart_count` +1). 처음 사람을 찾아 출발하는 것은 세지 않는다.
-  - `FOLLOW_LOST_END_MS` 동안 계속 없으면 보행을 끝낸다. ToF가 없으면(`TOF_ENABLED = False`·센서 못 찾음) 기다리지 않고 바로 걷는다.
+  - `FOLLOW_LOST_END_MS` 동안 계속 없으면 보행을 끝낸다. ToF가 없으면(`TOF_ENABLED = False`·센서 못 찾음) 시작할 때 한 번 더 찾고, 그래도 없으면 **시작을 거부**한다: `ack ok:false err:"no tof"` (`RHYTHM_REQUIRE_TOF`, 2026-12-03 C. 2026-12-02 검증 5-1: 부팅 때 ToF를 못 찾으면 사람과 상관없이 계속 걸었음). 박자가 범위 밖이면 `err:"bpm range"`.
   - 보행이 끝나면(`stop`·사람 놓침) `gait_end` 1번 (사람이 한 번도 안 와서 걷지 않고 끝나면 보내지 않음). Pi는 `gait_sessions`에 넣는다 (`robot_controller.gait_session_from_msg`). `started_ms`·`ended_ms`는 ESP32 `ticks_ms` (Pi는 받은 시각 − 길이로 시작 시각 계산), `avg_bpm`은 보행 동안 박자의 시간 가중 평균, `target_bpm`은 `walk`로 받은 박자 (2026-12-01 추가, 선택 필드).
   - 이미 보행 중에 `walk`가 또 오면 세션을 새로 시작하지 않고 박자만 바꾼다.
   - `follow_distance_cm`: 보행 중(`walking`·`paused`) 뒤 ToF 거리(최근 5개 중앙값), 못 재거나 보행 중이 아니면 `null`.
@@ -75,7 +76,9 @@
   `TIP_HOLD_MS`(1초) 이어지면 true, 둘 다 `TIP_CLEAR_DEG`(30°) 미만으로 `TIP_CLEAR_MS`(2초) 이어지면 false (잠깐 들거나 부딪힌 것은 무시).
   IMU를 못 쓰면 `null`. IMU는 기울기만 주고 방향(yaw)은 없음. true가 되면 Supabase 트리거가 `robot_tipped` 알람(warning)을 만든다.
 
-## 제안 중 (합의 전, 아직 구현 안 함)
+## 로봇 이동 `nav_*` (확정 2026-12-02, 팀 합의 — M6 [제안서](proposals/2026-12-02-m6-nav-app.md) 7절)
+- 아래 "시험 구현" 내용을 그대로 확정한다. `nav_blocked` 알림·`status.front_cm`은 만들지 않는다 (ack `err obstacle`·`front_cm`으로 대신).
+  Pi 앱에서는 `controllers/nav_controller.py`가 대시보드 이동 명령으로 보낸다 (개발 스크립트 `nav_approach`도 같음).
 - **로봇 이동** (A, 2026-11-27): `nav_move`(보폭 mm·각도 °·TTL)·`nav_stop`, `nav_blocked`, `status.front_cm`, `mode: navigating`,
   ESP32 안전 규칙(초음파 정지·TTL 정지·기울기 정지). 상세는 [navigation.md](navigation.md) §6. C·D 검토 후 위 표로 옮긴다.
   - **시험 구현 (2026-11-30, A, 합의 전)**: `nav_move {stride, angle, ttl_ms}` → `ack`(거절 `err`: `busy` F3 보행 중 / `no_pi` 하트비트 없음 / `tipped` / `obstacle` 앞 장애물 / `bad`),
@@ -83,10 +86,12 @@
     **앞 초음파 `NAV_STOP_CM`(25cm) 안 장애물 2번 연속** (앞으로 걸을 때만, 제자리 회전은 허용. 2026-11-30 추가).
     `nav_move`의 **`ack`에 `front_cm`**(앞 초음파 cm, 최근 1초 안 값, 없으면 필드 없음)을 덧붙인다 (2026-12-01): 제자리 회전 중에도 읽어
     Pi가 둘러보며 **가장 트인 쪽**을 고른다. 그래서 Pi는 nav_move에 id를 붙인다 (5Hz ack).
-    **아직 없음**: `nav_blocked` 알림 메시지, `status.front_cm` (status는 256바이트 한도에 가까워 ack로 대신). 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
+    **만들지 않음 (확정)**: `nav_blocked` 알림 메시지, `status.front_cm` (status는 256바이트 한도에 가까워 ack로 대신). 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
 
 ## 하트비트·장애 처리
 - ESP32는 `hb`가 **5초**(제안, `esp32/config.py` `PI_TIMEOUT_MS`) 넘게 안 오면 Pi 무응답으로 판단 (`shutdown`을 받으면 바로).
+  - **리듬 보행도 멈춘다** (2026-12-02 A, `Rhythm.guard_pi`): 보행은 Pi `walk`로만 시작하고 정지(대시보드·음성 "멈춰")도 Pi를 거쳐서,
+    USB가 빠지거나 Pi가 멈추면 멈출 방법이 전원 스위치뿐이었다. `gait_end`는 만들지만 Pi가 다시 연결돼야 전달된다. 이동(`nav_move`)은 원래 ttl 0.6초로 멈춤.
   - 이때 `touch_sos`, `med_missed`가 발생하면 현장 경보 (원격 알림 불가, [decisions.md](decisions.md) D-001).
 - 현장 소리 (`esp32/services/sounds.py`): MP3 트랙 번호(`MP3_TRACK_ALARM`·`_PI_LOW`·`_SHUTDOWN`)가 있으면 MP3, `None`이면 보드 내장 부저 (`ALARM_BEEP_*`, `PI_LOW_BEEP_TONES`, `SHUTDOWN_BEEP_TONES`).
 - Pi는 ESP32 `status`가 3초 넘게 안 오면 대시보드 `esp32_ok=false`.

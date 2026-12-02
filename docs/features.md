@@ -4,9 +4,9 @@
 |---|---|---|---|---|
 | F1 | 복약 알림 | 타이머 + 터치 (AI 없음). 30분 미확인 시 보호자 알림 | ESP32 (알림 전송은 Pi) | D |
 | F2 | 위급 신고 | 터치 3초 / "도와줘" 음성 | ESP32 + Pi | D (+B 음성) |
-| F3 | 리듬 큐잉 보행 | 박자 타이머 + "출발/걷자", "멈춰/멈춰 주세요". 80~110 BPM. MP3 박자음 + 레이저 깜빡임. ToF로 사용자가 멀어지면 대기 | ESP32 (보행·박자) + Pi (음성) | C (+B 음성) |
+| F3 | 리듬 큐잉 보행 | 박자 타이머 + "출발/걷자", "멈춰/멈춰 주세요". 50~110 BPM (기본 50, D-023). MP3 박자음 + 레이저 깜빡임. ToF로 사용자가 멀어지면 대기 | ESP32 (보행·박자) + Pi (음성) | C (+B 음성) |
 | F4 | 발성 훈련 안내 | MechDog MP3로 발성 훈련 음성 안내. 측정·판정 없음, 마이크 안 씀 ([아래](#f4-발성-훈련-음성-안내-d-016), D-016). 측정형은 보류 | Pi → ESP32 (MP3) | B (+D·C 소리) |
-| F5 | 사용자 인식 | ECAPA-TDNN (약 80MB) | Pi | B |
+| F5 | 사용자 인식 — **제외 (D-021, 2026-12-02)** | ECAPA-TDNN (약 80MB) | Pi | B |
 | F6 | 낙상 감지 | YOLO pose 키포인트 + 규칙. 모델은 Hailo-8L 벤치마크로 선택 (n에 한정 안 함, 입력 640) ([아래](#f6f7-비전-계획)) | Pi + AI HAT+ | A |
 | F7 | 무움직임 확인 | F6와 같은 포즈 결과 + 규칙 (추가 모델·학습 없음) | Pi + AI HAT+ | A |
 | 공통 | 음성 명령 | Silero VAD + SenseVoiceSmall (sherpa-onnx, D-017) | Pi | B |
@@ -156,7 +156,7 @@
 | 항목 | 제안 |
 |---|---|
 | 실행 조건 | ESP32 status `mode`가 `idle`일 때만 시작 (걷는 중이면 시작 안 함). 측정이 없어 실제 정지 확인은 필요 없음 |
-| 시작 | 음성 명령 (Phase 5 이후, 문구는 인식 확인 후). 그 전에는 개발용 CLI. 대시보드 시작 버튼은 만들지 않음 |
+| 시작 | 음성 명령 (Phase 5 이후, 문구는 인식 확인 후). 그 전에는 개발용 CLI. 대시보드 시작 버튼은 만들지 않음. **2026-12-02 변경 (A, 팀장 결정)**: 대시보드 리듬 보행 시작·정지 버튼을 `robot_commands`로 연결 (박자 = 설정 `target_bpm`, 안전 확인 체크 후). 터치는 시작에 쓰지 않음 |
 | 흐름 | ① "발성 훈련을 시작합니다. 편하게 앉아 주세요" → ② "숨을 크게 들이쉬고 '아' 소리를 크고 길게 내 주세요" → ③ 대기 → ④ "잠시 쉬세요" → ②–④ 반복 → ⑤ "발성 훈련을 마칩니다. 수고하셨습니다" |
 | 횟수·시간 | 3회, 발성 대기 10초, 휴식 5초 (임시값, 설정으로) |
 | 문구 원칙 | "잘하셨어요", "성공" 같은 판정 표현은 쓰지 않음 |
@@ -214,9 +214,9 @@ F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인�
 | Phase 3 | F4 측정 전 실제 정지 확인 → **보류 (D-016)**. 구현은 `feat/voice-stop-confirm`(로컬)에 보존. 다른 기능에는 필요 없음 (음성 명령은 보행 중에도 수신) | — |
 | Phase 4 | Silero VAD (onnxruntime, `adapters/silero_vad.py` + `services/voice/vad.py`, 개발용 `scripts/vad_check.py`). 오래 돌면 확률이 떨어지는 문제 → 발화 끝·조용한 동안 모델 state 초기화(`VAD_STATE_RESET`, silero-vad Discussion #791·Pipecat PR #6207 조건). Vosk·ECAPA 연결은 Phase 5·6 | `environment.yml`에 onnxruntime 추가 → 팀 공지 |
 | Phase 5 | 음성 명령 인식 + 명령 분류 (로그만). VAD 발화 단위 SenseVoiceSmall, 문장부호·공백을 뺀 **발화 전체**가 명령어와 같을 때만 명령 (STOP은 "멈춰"·"멈춰 주세요", 2026-12-01) (`adapters/sense_voice.py`, `services/voice/commands.py`, `vad_check --asr`). Vosk는 근접 발화 0/10이라 뺌 (D-017). 보행 중 수신 포함, 보행 중 "출발" 재수신 처리 검토 | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류. 재수신 처리는 C와 |
-| Phase 6 | F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | 실행 방식·저장 위치·등록 시작 위치 결정 후 |
-| Phase 5 다음 | F4 음성 안내 연결 (B): 시작 트리거·`pi.main` 연결, 안내 중 마이크 입력 무시(`mic_guard_active()`). Pi 안내 서비스·`sound` 처리·대시보드는 D가 구현함 (`services/voice/f4_guide.py`). 위 [F4 절](#f4-발성-훈련-음성-안내-d-016) | D·C: MP3 문구 파일·트랙 번호 |
-| Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합 | A·C·D 협의 후. 안전 명령은 맨 나중 |
+| Phase 6 | **제외 (D-021, 2026-12-02)**. 이전 계획: F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | — |
+| Phase 5 다음 | **2026-12-02 연결 (A)**: 대시보드 F4 카드 시작·멈춤 → `robot_commands` `voice_guide_*` → `controllers/voice_guide_controller.py` → 기존 안내 서비스, 안내 중 status `mode=voice`, 음성 명령 인식기 guard로 안내 음성 무시, 음성 "멈춰"·다른 동작 시작 시 안내 멈춤. **남은 것: MP3 안내 파일 5개와 번호(`F4_GUIDE_TRACK_*`), 안내 길이 실측(`F4_GUIDE_PROMPT_S`)**. 이전: F4 음성 안내 연결 (B): 시작 트리거·`pi.main` 연결, 안내 중 마이크 입력 무시(`mic_guard_active()`). Pi 안내 서비스·`sound` 처리·대시보드는 D가 구현함 (`services/voice/f4_guide.py`). 위 [F4 절](#f4-발성-훈련-음성-안내-d-016) | D·C: MP3 문구 파일·트랙 번호 |
+| Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합. **2026-12-02 일부 구현 (팀장 요청)**: walk·stop만, `VOICE_COMMANDS_ENABLED` 기본 false (`services/voice/command_actions.py`, `controllers/voice_controller.py`). SOS·복약은 미연결. **"잘게" → 비전 취침 선언 연결 (2026-12-02 A, 취침 시간대 `SLEEP_HOURS` 안에서만, 낮 오인식 시 느린 낙상 놓침 방지)**. 음성 시작 보행도 ESP32 `mode`=walking이라 F7 무움직임 판정 멈춤 (코드 확인). 실제 바닥 보행에서 음성 시작·정지 확인, 거리 기반 자동 정지·재개는 미검증 ([기록](validation/2026-12-02-voice-command-actions-validation.md)) | A·C·D 협의 후 (전체 협의는 아직 안 됨, 기록 8절). 안전 명령은 맨 나중 |
 
 ### 음성 명령과 F4 측정의 정지 조건 (2026-11-30 C·D 협의, D-015)
 정지 조건은 **F4 dB 측정에만** 적용한다. 음성 명령 인식에는 적용하지 않는다.

@@ -5,7 +5,8 @@
   **발화 전체**에서 공백·문장부호를 뺀 글자가 명령어(공백 뺀 형태)와 정확히 같을 때만 명령 ("멈춰주세요" = "멈춰 주세요").
   명령어가 들어 있어도 다른 말이 붙으면 명령 아님 ("출발 하지 마", "멈춰 멈춰", "어 멈춰"). 빈 결과·다른 말도 명령 아님.
   비슷한 말("찰게" 등 STT 오인식 결과)은 별칭으로 받지 않는다 (docs/decisions.md D-017).
-- 결과는 로그·이벤트로만 낸다. 로봇 동작(walk·stop·알람·취침)과 연결하지 않는다 (Phase 7, D-014·D-015).
+- 결과는 로그·이벤트로만 낸다. 로봇 동작 연결은 이 파일 밖에서 한다: `VOICE_COMMANDS_ENABLED`(기본 false)일 때만
+  walk·stop·취침·"도와줘"(10초 안 두 번 → 알람)를 `services/voice/command_actions.py`가 정한다 (Phase 7, 2026-12-02).
 - 안내 음성 재생 중(guard()가 True, 예: F4 안내 `F4GuideSession.mic_guard_active`)에 들어온 발화는 인식하지 않고 버린다.
 """
 from __future__ import annotations
@@ -21,7 +22,8 @@ from pi.app.services.voice.vad import Utterance
 log = logging.getLogger(__name__)
 
 COMMANDS: dict[str, str] = {"출발": "walk", "걷자": "walk", "멈춰": "stop", "멈춰 주세요": "stop",
-                            "도와줘": "sos", "잘게": "sleep"}
+                            "도와줘": "sos", "도와줘 도와줘": "sos", "잘게": "sleep"}
+# "도와줘 도와줘"(한 발화에 두 번)는 별칭이 아니라 반복: 두 번 말하기 규칙을 한 번에 채운 것 (A, 2026-12-02)
 
 _NOT_LETTER = re.compile(r"[\W_]+")   # 공백·문장부호 (한글·영숫자·가나 등 글자는 남김)
 

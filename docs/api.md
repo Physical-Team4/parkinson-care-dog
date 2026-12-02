@@ -12,7 +12,7 @@
 
 | 원래 API | 주기 | 본문 | Supabase | 보내는 사람 | 대기열 |
 |---|---|---|---|---|---|
-| `POST /api/falls` | 발생 시 | `source`: camera / no_motion / touch / voice / medication_missed, `confidence` (0~1, camera만) | `rpc report_alert` (+ `p_occurred_at`, `p_client_id`) | A(camera, no_motion), B(voice, ESP32의 touch·복약) | ✓ |
+| `POST /api/falls` | 발생 시 | `source`: camera / no_motion / touch / voice / medication_missed / nav_lost, `confidence` (0~1, camera만) | `rpc report_alert` (+ `p_occurred_at`, `p_client_id`) | A(camera, no_motion, nav_lost), B(voice, ESP32의 touch·복약) | ✓ |
 | `POST /api/robot/status` | 2초 | `esp32_ok`(필수), `mode`, `dog_battery_pct`, `pi_battery_pct`, `pi_charging`, `pi_temp_c`, `follow_distance_cm`, `laser_on`, `bpm`, `robot_tipped` | `insert robot_status` | B | ✗ (버림) |
 | `POST /api/robot/pose` | 약 0.4초 | `state`: none / standing / sitting / falling / lying, `keypoints`: COCO 17 × `[x, y, conf]` (0~1) | Realtime Broadcast `robot:pose` / `pose` | A | ✗ (버림) |
 | `GET /api/settings` | 로봇이 가져감 | 아래 형식 | `select settings`, `medication_schedule` | B (→ ESP32 `settings`) | — |
@@ -20,13 +20,22 @@
 - `pi_battery_pct`: X1200 잔량 칩(I²C 0x36), `pi_charging`: X1200 USB-C에 충전기 연결됨(GPIO6 전원 감지). 읽기 실패·미설정이면 `null`.
 - "시각은 서버가 기록" → 대기열 때문에 바뀜: 알람은 Pi가 `occurred_at`을 보내고, 도착 시각은 `received_at`에 따로 남는다.
 - "같은 종류 30초 내 중복은 1건으로" → `report_alert`가 처리 ([db.md](db.md#알람)).
+- `nav_lost`(M6) `detail`: `reason`(`not_found` 7분 못 찾음 / `no_route` 지도에 없는 방·경로 없음 / `no_map` 지도 파일 없음), `goal`(방 키),
+  `last_marker`(마지막으로 본 마커 번호 또는 null), `searched_s`. 영상·좌표·지도 구조는 넣지 않는다.
+- Pi가 명령을 처리하는 쪽: `nav_go`·`nav_stop`, `rhythm_start`·`rhythm_stop` (2026-12-02), 2초마다 `rpc claim_robot_commands`, 결과는 `robot_commands` 행 update (service_role).
+  - 리듬: `rhythm_start` → ESP32 `walk`(bpm = 설정 `target_bpm`, 음성 "출발"과 같은 값), `rhythm_stop` → `stop`(이동도 멈춤). ESP32 ack로 `done`/`failed`(err), 3초 응답 없으면 `failed timeout`.
+    시작 안 함: ESP32 끊김(`esp32`), 넘어짐(`tipped`), 이동·경보·복약·발성 안내·충전 중(`busy`), 목표 박자 모름(`no_bpm`). 대시보드는 `done`/`failed`까지 기다린다.
+  - F4 발성 안내: `voice_guide_start` → 안내를 시작하면 바로 `done` (안내 몇 분), `voice_guide_stop` → 멈춤. 못 하면 `failed`:
+    `no_sound`(Pi `.env` `F4_GUIDE_TRACK_*` MP3 번호 없음) / `esp32` / `busy`(대기·충전이 아님, 이동·지켜보기·이미 안내 중).
+    안내 중에는 Pi가 status `mode`를 `voice`로 보낸다 (ESP32 대기·충전일 때만, 대시보드 "발성 훈련 안내 중").
 
 settings 형식 (Pi `fetch_settings()` 반환):
 ```json
 { "medication_times": ["08:00", "12:30", "18:00", "22:00"],
-  "target_bpm": 96, "target_db": 68, "follow_limit_cm": 150 }
+  "target_bpm": 50, "target_db": 68, "follow_limit_cm": 150 }
 ```
-범위: 복약 1~8개, `target_bpm` 80~110, `target_db` 50~90, `follow_limit_cm` 50~300 (DB 제약으로 강제).
+범위: 복약 1~8개, `target_bpm` 50~110 (기본 50, D-023), `target_db` 50~90, `follow_limit_cm` 50~300 (DB 제약으로 강제).
+`watch_after_arrival`(boolean, db 008, 기본 true): 방에 도착하면 제자리 지켜보기 (M5 줄인 버전). Pi는 settings를 `select=*`로 읽어 열이 없는 DB에서도 동작 (없으면 켬).
 TODO(D): 원래 명세의 실제 키 이름 확인 ([todo.md](todo.md)).
 
 ### 서버 자동 규칙 → Supabase 안에서 처리
@@ -45,6 +54,8 @@ TODO(D): 원래 명세의 실제 키 이름 확인 ([todo.md](todo.md)).
 |---|---|
 | 알람 확인 메모 (200자, 처음 것만) | `rpc ack_alert({ p_alert_id, p_note })` → true(확인됨) / false(이미 확인) |
 | 설정값 변경 | `update settings set target_bpm/target_db/follow_limit_cm where id=1` |
+| 로봇 방으로 보내기·멈춤 (M6, 007) | `rpc request_robot_command({ p_kind: "nav_go", p_target: 방 키 })` / `{ p_kind: "nav_stop" }` → 명령 id. 진행은 `select robot_commands where id=…` (status pending → sent(이동 중) → done / failed, `error`). 같은 종류 처리 중이면 예외 `busy` |
+| 방 목록 (M6, 007) | `select robot_rooms (key, label) order by sort` — Pi가 집 지도에서 방 이름만 올림 |
 | 복약 시간 추가·수정·삭제 | `insert/update/delete medication_schedule` (1~8개는 DB가 막음) |
 
 ## 2. 새로 추가 (기존에 API 없던 F1·F3·F4·F5 기록)

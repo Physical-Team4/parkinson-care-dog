@@ -223,7 +223,19 @@ mpremote connect <PORT> resume run esp32/m0/sonar_imu_test.py
 ---
 
 ## 6. (X1200 장착 후) 부하 테스트
-- [ ] Pi: `bench_pose --seconds 1200` 동안 X1200 잔량 변화 ___ % / 20분, throttled ___
+X1200 충전기를 뽑고, MechDog·Pi 앱은 끈 채로 (카메라·마이크를 같이 쓰면 안 됨):
+```bash
+python -m pi.scripts.load_test --minutes 20          # pose(Hailo) + 마커(매 프레임) + 마이크·VAD 동시 (D-018: 인식은 PC)
+python -m pi.scripts.load_test --minutes 20 --asr    # + 발화마다 인식 (PC STT 서버 켜 두기)
+```
+가끔 카메라 앞에 서고, 마커를 보여 주고, 말을 건다. 30초마다 FPS·CPU·온도·throttled·잔량이 나오고, 끝에 이 절에 붙일 줄이 나온다.
+- [x] 동시 부하 20분 (A Pi, 2026-12-02, yolov8m_pose + 마커 매 프레임 + AB13X·VAD, 인식은 안 함, 배터리만):
+  FPS 25.1 (구간 최저 24.1), CPU 시스템 평균 18% (최고 21%) / 이 프로세스 73%, **최고 78.2°C**, throttled 0x0,
+  발화 14개·마이크 끊김 0. **잔량 50.8% → 19.3% (31.5%p / 20분 ≈ 시간당 95%p), 전압 3.59V → 3.38V**.
+  (3.3분 예비 측정: 시간당 70%p → 짧은 구간은 잔량 표시가 덜 떨어져 보임)
+  - 판단: CPU·FPS는 여유. **배터리 약 1시간**(완충 기준 선형 추정, 앱은 10%에서 종료)·**온도 80°C 근처**가 문제
+    → 비전 FPS 20으로 제한(`VISION_MAX_FPS`), 케이스 통풍구(바람길 막힘 확인), 완충→종료 실제 사용 시간 측정, 셀 용량 확인 (todo.md)
+- [ ] Pi: `bench_pose --seconds 1200` 동안 X1200 잔량 변화 ___ % / 20분, throttled ___ (pose만, 비교용)
 - [ ] MechDog: 걷기 10분 동안 배터리 변화 ___
 
 ---

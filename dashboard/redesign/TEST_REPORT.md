@@ -94,7 +94,7 @@
 | 🤖 실제 Supabase 모드 화면 (로그인·RLS·Realtime) | `.env`에 anon 키 없음 (D가 직접 넣어야 함) | INTEGRATION_GUIDE 2절 |
 | 🤖 실제 Pi·MechDog 연결 상태 표시·끊김 타이밍 | 장비 미연결 | INTEGRATION_GUIDE 3절 |
 | 🤖 실제 자세 Broadcast (Pi 비전) | 장비 미연결 | 〃 |
-| ⬜ 원격 명령 실제 동작 | 명령 통로 없음 (팀 합의 대기) | — |
+| ⬜ 원격 명령 실제 동작 | 명령 통로 생김 (robot_commands, #89·#91·#96) — Mock에서 이동·보행·안내 명령과 명령 기록 확인 (12-03 병합 후), 실기기는 아직 | — |
 | ⬜ Safari·iPhone, Android 실제 기기 | 장비 없음 (Chrome 화면 폭 흉내만) | 발표 전 아무 휴대폰으로 한 번 |
 | ⬜ 화면 낭독기(스크린 리더) | 시간 | 기호·`aria-label`은 넣음 |
 | ⬜ 경보음 실제 청취 | 자동 시험으로 확인 불가 | 시연 리허설 때 |

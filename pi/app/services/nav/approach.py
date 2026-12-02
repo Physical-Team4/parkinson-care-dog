@@ -50,6 +50,7 @@ class ApproachConfig:
     detour_tries: int = 2           # 같은 놓침에 비켜 가기 최대 횟수 (그 뒤엔 일반 찾기)
     explore_s: float = 180.0       # 찾기 전체 시간 제한 (둘러보기+걷기 반복). 넘으면 놓침
     coast_s: float = 0.0           # 잠깐 못 봐도 이 시간까지는 직전 명령으로 계속 걷기 (멈췄다 다시 출발하면 흔들려 또 놓침)
+    near_done: float = 0.0         # 도착 크기(stop_side_px)의 이 비율 이상에서 놓치면 도착으로 봄. 0이면 끔
 
     @classmethod
     def from_settings(cls, s, **override) -> ApproachConfig:
@@ -62,7 +63,8 @@ class ApproachConfig:
                   explore_walk_s=s.nav_explore_walk_s, explore_avoid_s=s.nav_explore_avoid_s,
                   explore_s=s.nav_explore_s, back_s=s.nav_back_s, detour_s=s.nav_detour_s,
                   clear_cm=s.nav_clear_cm, block_cm=s.nav_block_cm, blind_s=s.nav_blind_s,
-                  avoid_cm=s.nav_avoid_cm, post_detour_scan_s=s.nav_post_detour_scan_s)
+                  avoid_cm=s.nav_avoid_cm, post_detour_scan_s=s.nav_post_detour_scan_s,
+                  near_done=s.nav_near_done)
         kw.update({k: v for k, v in override.items() if v is not None})
         return cls(**kw)
 
@@ -107,6 +109,8 @@ class MarkerApproach:
         self._avoid_dir = 0                         # 마지막 비켜 가기 회전 각도 (부호 = 방향)
         self._detour_n = 0                          # 같은 놓침에 비켜 간 횟수
         self._last_stride = 0                       # 직전에 보낸 보폭 (앞으로 걷는 중인지)
+        self._last_near = False                     # 마지막으로 본 마커가 도착 직전 크기였는지 (near_done)
+        self._last_info: dict = {}                  # 마지막으로 본 마커 정보 (놓침 = 도착일 때 그대로 돌려줌)
 
     def _set_phase(self, phase: str, now: float) -> None:
         self._phase, self._phase_start = phase, now
@@ -130,6 +134,19 @@ class MarkerApproach:
                     if self._after_man == "scan":
                         self._scan_log = []
         return None
+
+    def start_turn(self, angle: int, seconds: float, now: float) -> None:
+        """먼저 제자리에서 angle 방향으로 seconds 동안 돈다 (지켜보기 뒤 마커 쪽으로 되돌기, M5).
+        못 찾으면 같은 방향으로 이어서 둘러본다. 도는 중 목표 마커가 보이면 바로 다가가기 (cancel_turn)."""
+        if seconds <= 0 or angle == 0:
+            return
+        sign = 1 if self.cfg.invert_turn else -1
+        self._last_off = 1.0 if (sign > 0) == (angle > 0) else -1.0   # 둘러보기 회전이 같은 방향이 되게
+        self._start_maneuver([("turnback", 0, int(angle), seconds)], now, None)
+
+    def cancel_turn(self) -> None:
+        if self._man is not None and self._man[self._man_i][0] == "turnback":
+            self._man = None
 
     def on_reject(self, err: str | None, now: float) -> None:
         """ESP32 거절 알림. 앞 장애물이면: 뒤로 → 돌기(좌우 번갈아) → (마커로 가던 중이면) 조금 앞으로 돌아가기."""
@@ -227,6 +244,16 @@ class MarkerApproach:
         cand = [m for m in markers if self.target_id is None or m.marker_id == self.target_id]
         return max(cand, key=lambda m: m.side_px) if cand else None
 
+    def _is_near(self, m: MarkerObs) -> bool:
+        """도착 직전 크기인지 (도착 기준의 near_done 비율 이상)."""
+        cfg = self.cfg
+        if not cfg.near_done:
+            return False
+        dist = estimate_distance_cm(m, cfg.marker_cm, cfg.focal_px) if cfg.stop_cm is not None else None
+        if dist is not None:
+            return dist * cfg.near_done <= cfg.stop_cm
+        return m.side_px >= cfg.near_done * cfg.stop_side_px
+
     def step(self, markers: list[MarkerObs], now: float) -> NavStep:
         if self._start is None:
             self._start = now
@@ -235,6 +262,13 @@ class MarkerApproach:
         if (self.cfg.avoid_cm is not None and self._near_n >= 2 and self._last_stride > 0
                 and (self._man is None or self._man[self._man_i][0] == "detour")):
             self._near_n = 0
+            m = self._pick(markers) if self._man is None else None
+            if m is not None and self._is_near(m) and abs(m.cx - 0.5) < self.cfg.blind_off:
+                # 도착 직전 크기의 마커가 정면 → 초음파가 본 건 마커가 붙은 벽. 비켜 가지 말고 도착 (2026-12-02 A)
+                self._last_move, self._last_stride = None, 0
+                return NavStep("done", info={"id": m.marker_id, "cx": round(m.cx, 3),
+                                             "side_px": round(m.side_px, 1), "front_cm": self._last_cm,
+                                             "near_wall": True})
             searching = self._explore_start is not None and self._phase == "walk"
             if self._explore_start is None or searching:
                 self._start_avoid(now, searching)
@@ -253,6 +287,13 @@ class MarkerApproach:
             since = now - (self._last_seen if self._last_seen is not None else self._start)
             if since <= cfg.lost_s:
                 return NavStep("hold", info={"missing_s": round(since, 2)})
+            if (self._explore_start is None and self._last_seen is not None and self._last_near
+                    and since - cfg.lost_s <= 1.0):             # 놓친 직후만 (비켜 가기 등 다른 동작 뒤에는 아님)
+                # 도착 직전 크기에서 놓침 = 이미 마커 앞. 가까우면 걸음 흔들림에 화면 밖으로 잘 나감
+                # (실기기 2026-12-02: 178·183·200px에서 놓친 뒤 뒤로·비켜 가기·한 바퀴로 수 분 손해) → 도착
+                self._last_near = False
+                self._last_move = None
+                return NavStep("done", info={**self._last_info, "near_lost": True})
             if (self._explore_start is None and self._last_seen is not None and cfg.block_cm is not None
                     and self._block_for != self._last_seen          # 같은 놓침에는 한 번만 (비켜 간 뒤엔 둘러보기)
                     and self._last_cm is not None and self._last_cm < cfg.block_cm):
@@ -339,6 +380,10 @@ class MarkerApproach:
         info = {"id": m.marker_id, "cx": round(m.cx, 3), "side_px": round(m.side_px, 1)}
         if dist is not None:
             info["cm"] = round(dist)
+        self._last_info = info
+        self._last_near = self._is_near(m)
+        if self._last_cm is not None:
+            info = {**info, "front_cm": self._last_cm}      # 진단: 마커를 보며 다가갈 때 초음파 값
         if (dist is not None and dist <= cfg.stop_cm) or (dist is None and m.side_px >= cfg.stop_side_px):
             self._last_move = None
             return NavStep("done", info=info)

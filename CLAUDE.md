@@ -29,6 +29,7 @@ Pi ↔ ESP32는 USB 시리얼 케이블 하나. 데이터는 Supabase(PostgreSQL
 pi/        Pi 5 앱 (app/models, views, controllers, services, adapters, config.py), tests/, main.py
 esp32/     MechDog MicroPython (controllers, services, drivers, config.py, main.py)
 dashboard/ 대시보드 (스택 미확정)
+pc/        Windows PC 도구 (stt_server/: 원격 음성 인식 서버, 선택)
 db/        Supabase 마이그레이션 SQL (스키마·RPC·RLS·Realtime)
 docs/      상세 문서
 ```

@@ -34,7 +34,7 @@ MED_MISSED = "med_missed"
 GAIT_END = "gait_end"
 ACK = "ack"
 
-BPM_MIN, BPM_MAX = 80, 110
+BPM_MIN, BPM_MAX = 50, 110   # D-023 (기본 50)
 
 
 def encode(t: str, msg_id: int | None = None, **fields: Any) -> bytes:
@@ -111,6 +111,13 @@ def nav_move(stride: int, angle: int, ttl_ms: int, msg_id: int | None = None) ->
 
 def nav_stop(msg_id: int | None = None) -> bytes:
     return encode(NAV_STOP, msg_id)
+
+
+def cue(what: str, msg_id: int) -> bytes:
+    """짧은 현장 신호. what = "sos_again" ("도와줘" 한 번 들음 → 삐삐, 한 번 더 말하면 SOS). docs/serial-protocol.md"""
+    if what not in ("sos_again",):
+        raise ValueError(f"unknown cue: {what}")
+    return encode("cue", msg_id, what=what)
 
 
 def med_ack(due: str, msg_id: int) -> bytes:
