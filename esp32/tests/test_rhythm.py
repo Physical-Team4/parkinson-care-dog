@@ -186,3 +186,25 @@ def test_tof_not_found_on_pc(monkeypatch):
     monkeypatch.setattr(vl53l1x, "log", lambda *_: None)
     t = vl53l1x.VL53L1X()
     assert not t.enabled and t.distance_cm() is None
+
+
+def test_stops_walking_when_pi_heartbeat_lost(env):
+    """Pi 신호가 끊기면 (USB 분리·Pi 멈춤) 보행을 스스로 멈춘다. 대기 중에는 아무것도 안 함."""
+    r = env.r
+    env.tof.cm = 80
+    r.start(96, now=0)
+    run(r, 0, 1000)
+    assert r.mode == "walking"
+    assert r.guard_pi(True, 1100) is False and r.mode == "walking"
+    assert r.guard_pi(False, 6000) is True
+    assert r.mode == "idle" and ("stop",) in env.gait.calls
+    (end,) = env.sent
+    assert end["t"] == "gait_end"                      # 기록은 남김 (Pi가 다시 연결돼야 전달됨)
+    assert r.guard_pi(False, 7000) is False            # 이미 멈춤 → 다시 안 함
+
+
+def test_pi_lost_while_waiting_for_person_also_stops(env):
+    r = env.r
+    r.start(96, now=0)                                  # 뒤에 사람 없음 → paused (박자음은 나는 중)
+    assert r.mode == "paused"
+    assert r.guard_pi(False, 500) is True and r.mode == "idle"
