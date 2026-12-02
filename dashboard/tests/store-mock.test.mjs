@@ -159,3 +159,24 @@ test("daily_stats 형식 그대로 (7일, 복약은 일정 기준 예시 기록)
   const v = M.dailyView(st);
   assert.ok(v.dosesScheduled.slice(0, 6).every(n => n === 2));
 });
+
+test("로봇 이동 (M6): 방 목록·보내기·이동 중 중복·멈춤·도착", async () => {
+  const {store, clock} = make();
+  assert.deepEqual((await store.listRooms()).map(r => r.key), ["living", "bedroom", "kitchen"]);
+  assert.equal((await store.sendNavCommand("go", {target: "bedroom"})).error, "robot_offline");
+  store.demo.pushStatus({esp32_ok: true, mode: "idle"});
+  const r = await store.sendNavCommand("go", {target: "bedroom"});
+  assert.equal(r.ok, true);
+  assert.equal(r.row.status, "sent");
+  assert.equal((await store.robotLatest()).mode, "navigating");
+  assert.equal((await store.sendNavCommand("go", {target: "living"})).error, "duplicate");   // 이동 중엔 1개만
+  const s = await store.sendNavCommand("stop");
+  assert.equal(s.ok, true);
+  assert.deepEqual([(await store.navCommand(r.id)).status, (await store.navCommand(r.id)).error], ["done", "cancelled"]);
+  const again = await store.sendNavCommand("go", {target: "kitchen"});
+  clock.advance(store.navMockSeconds + 1);
+  store.demo.pushStatus({esp32_ok: true, mode: "navigating"});
+  const done = await store.latestNavCommand();
+  assert.equal(done.id, again.id);
+  assert.deepEqual([done.status, done.error], ["done", null]);
+});

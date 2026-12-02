@@ -23,8 +23,8 @@ function conflictIfEmpty(rows){
 export class SupabaseStore {
   constructor(cfg){
     this.mode = "supabase";
-    // 원격 명령 통로 없음 (PROJECT_PLAN.md 1-3 #9). 제안: docs/proposals/2026-11-30-robot-commands.md (팀 합의 전)
-    this.capabilities = {demo: false, rhythmCommands: false, voiceGuideCommands: false};
+    // 명령 통로 robot_commands (db 007): 로봇 이동(nav)만 Pi가 처리. 리듬·발성 안내는 Pi 처리 전이라 미연동 유지
+    this.capabilities = {demo: false, rhythmCommands: false, voiceGuideCommands: false, navCommands: true};
     this.sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
       auth: {persistSession: true, autoRefreshToken: true},
       global: {fetch: fetchWithTimeout},
@@ -130,6 +130,43 @@ export class SupabaseStore {
         .subscribe((status, err) => onState(status, err));
     })().catch(e => onState("CHANNEL_ERROR", e));
     return {close: () => { closed = true; if (ch) this.sb.removeChannel(ch); }};
+  }
+
+  // ── 로봇 이동 (M6, db 007 robot_commands·robot_rooms) ──
+  /** 로봇 지도의 방 이름 목록 [{key, label}] (Pi가 시작할 때 올림. 마커 번호·지도 구조는 없음) */
+  async listRooms(){ return this._q(this.sb.from("robot_rooms").select("key,label").order("sort")); }
+  async navCommand(id){
+    return this._q(this.sb.from("robot_commands").select("id,kind,target,status,error,requested_at,finished_at")
+      .eq("id", id).maybeSingle());
+  }
+  /** 가장 최근 이동 명령 (다른 보호자가 보낸 것도 보이게) */
+  async latestNavCommand(){
+    return this._q(this.sb.from("robot_commands").select("id,kind,target,status,error,requested_at,finished_at")
+      .eq("kind", "nav_go").order("requested_at", {ascending: false}).limit(1).maybeSingle());
+  }
+  /** cmd: "go" | "stop". 로봇이 가져갈 때까지(최대 약 15초) 기다린다. 반환 {ok, id?, error?, row?} */
+  async sendNavCommand(cmd, {target = null} = {}){
+    const kind = cmd === "go" ? "nav_go" : cmd === "stop" ? "nav_stop" : null;
+    if (!kind) return {ok: false, error: "rejected"};
+    let id;
+    try{ id = await this._q(this.sb.rpc("request_robot_command", {p_kind: kind, p_target: target})); }
+    catch(e){
+      const m = String(e?.message || "");
+      if (/busy/.test(m)) return {ok: false, error: "duplicate"};
+      if (/forbidden|permission/i.test(m)) return {ok: false, error: "forbidden"};
+      if (/bad_/.test(m)) return {ok: false, error: "rejected"};
+      return {ok: false, error: /fetch|network|timeout/i.test(m) ? "network" : "rejected"};
+    }
+    for (let i = 0; i < 16; i++){
+      await new Promise(r => setTimeout(r, 1000));
+      let row;
+      try{ row = await this.navCommand(id); }catch(e){ continue; }
+      if (!row || row.status === "pending") continue;
+      if (row.status === "expired") return {ok: false, id, error: "expired", row};
+      if (row.status === "failed") return {ok: false, id, error: row.error || "rejected", row};
+      return {ok: true, id, row};                    // sent(이동 시작) 또는 done
+    }
+    return {ok: false, id, error: "timeout"};
   }
 
   // ── 리듬 큐잉 원격 명령: 통로 미연동 (실제로 보낸 것처럼 꾸미지 않음) ──
