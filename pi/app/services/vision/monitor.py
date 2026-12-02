@@ -101,6 +101,7 @@ class VisionMonitor:
         self._asleep_ids: set[int] = set()
         self.people: list[PersonState] = []
         self._focus: FallDetector | None = None
+        self.fall_alarm_count = 0      # 보낸 F6 낙상 알람 수 (이동 중 낙상 → 이동 멈춤, M6)
         self.sleep_marker_ids = frozenset(sleep_marker_ids)
         self.sleep_hours = sleep_hours
         self.sleep_marker_margin = sleep_marker_margin
@@ -233,6 +234,7 @@ class VisionMonitor:
         # F7이 "여러 명"으로 멈추지 않게. 집 시험 2026-11-29: 왼쪽 끝 가는 박스가 2분 넘게 계속 "판정 불가"로 잡힘)
         n_people = sum(1 for t, _, fu, _ in results if t.seen_now and fu.state != "none")
         for tid, a in alarms:
+            self.fall_alarm_count += 1
             log.warning("F6 낙상 알람 (사람 %d) %s conf=%.2f %s", tid, a.path, a.confidence, a.detail)
             detail = {**a.detail, "track": tid, "people": n_people}
             self.sync.submit(AlertReport("camera", self._occurred_at(now_s, a.event_s),

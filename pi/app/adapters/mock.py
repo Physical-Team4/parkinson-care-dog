@@ -63,6 +63,8 @@ class MockRemote:
         self.broadcasts: list[tuple[str, str, dict]] = []
         self.settings = {"target_bpm": 96, "target_db": 68, "follow_limit_cm": 150,
                          "medication_times": ["08:00", "12:30", "18:00", "22:00"]}
+        self.commands: list[dict] = []
+        self.rooms: list[dict] | None = None
 
     def _check(self) -> None:
         if not self.online:
@@ -85,6 +87,36 @@ class MockRemote:
     def fetch_settings(self) -> dict:
         self._check()
         return dict(self.settings)
+
+    # ── 대시보드 명령 (robot_commands 흉내) ──
+    def add_command(self, kind: str, target: str | None = None) -> int:
+        """테스트용: 대시보드가 명령을 넣은 것처럼."""
+        cid = len(self.commands) + 1
+        self.commands.append({"id": cid, "kind": kind, "target": target, "status": "pending", "error": None})
+        return cid
+
+    def claim_commands(self, kinds: list[str]) -> list[dict]:
+        self._check()
+        out = [c for c in self.commands if c["status"] == "pending" and c["kind"] in kinds]
+        for c in out:
+            c["status"] = "sent"
+        return [dict(c) for c in out]
+
+    def finish_command(self, cmd_id: int, status: str, error: str | None = None) -> None:
+        self._check()
+        for c in self.commands:
+            if c["id"] == cmd_id:
+                c["status"], c["error"] = status, error
+
+    def fail_open_commands(self, kinds: list[str], error: str) -> None:
+        self._check()
+        for c in self.commands:
+            if c["status"] == "sent" and c["kind"] in kinds:
+                c["status"], c["error"] = "failed", error
+
+    def set_rooms(self, rooms: list[dict]) -> None:
+        self._check()
+        self.rooms = [dict(r) for r in rooms]
 
 
 class MockCamera:

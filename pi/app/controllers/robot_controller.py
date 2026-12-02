@@ -109,6 +109,10 @@ class RobotController:
         """ESP32 status.mode (끊겼으면 None). 비전 F7이 로봇 이동 중인지 볼 때 쓴다 (A)."""
         return self._last_esp_status.get("mode") if self.esp32_ok(now_s) else None
 
+    def esp32_field(self, name: str, now_s: float | None = None) -> Any:
+        """최근 ESP32 status의 필드 (끊겼으면 None). 예: robot_tipped (이동 판단, A M6)."""
+        return self._last_esp_status.get(name) if self.esp32_ok(now_s) else None
+
     # ── Pi → Supabase (2초마다, 대기열 없음) ──
     def build_status(self, now_s: float | None = None) -> RobotStatus:
         fresh = self.esp32_ok(now_s)
