@@ -106,8 +106,20 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     s = load_settings()
 
-    worker = open_vision(s)
-    voice = None if args.no_voice else VoiceLoad(s, args.asr)
+    # 음성을 먼저 연다: 설정 오류로 끝날 때 Hailo·카메라를 열어 둔 채 종료하면 Segmentation fault가 난다
+    try:
+        voice = None if args.no_voice else VoiceLoad(s, args.asr)
+    except Exception as e:  # noqa: BLE001
+        print(f"음성을 열 수 없음: {e}\n  → .env MIC_DEVICE·VAD_MODEL_PATH 확인 (docs/setup.md 2-7, 5), "
+              "또는 --no-voice로 비전만 시험")
+        return 2
+    try:
+        worker = open_vision(s)
+    except Exception as e:  # noqa: BLE001
+        print(f"비전을 열 수 없음: {e}")
+        if voice is not None:
+            voice.mic.close()
+        return 2
     power = open_power(s)
     soc0 = power.battery_pct() if power else None
     v0 = power.battery_voltage() if power else None
