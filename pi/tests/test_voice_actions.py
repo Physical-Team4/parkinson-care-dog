@@ -170,6 +170,40 @@ def test_send_voice_actions_when_esp32_disconnected():
     assert link.sent == [] and link.dropped == []
 
 
+# ── "잘게" → 비전 취침 선언 (취침 시간대만, A 2026-12-02) ──
+def test_sleep_only_inside_sleep_window():
+    allowed = [False]
+    acts = VoiceCommandActions(lambda: 100, lambda: allowed[0])
+    assert acts.action_for(ev("sleep", "잘게")) is None              # 낮: 오인식이면 느린 낙상을 놓칠 수 있어 안 받음
+    allowed[0] = True
+    assert acts.action_for(ev("sleep", "잘게")) == VoiceAction("sleep", "잘게")
+
+
+def test_sleep_window_from_settings():
+    from datetime import time as t
+    from types import SimpleNamespace
+    s = SimpleNamespace(sleep_hours=(t(22, 0), t(7, 0)))
+    assert vc.sleep_window(s, lambda: t(23, 30))() is True
+    assert vc.sleep_window(s, lambda: t(6, 59))() is True
+    assert vc.sleep_window(s, lambda: t(14, 0))() is False
+    assert vc.sleep_window(SimpleNamespace(sleep_hours=None), lambda: t(23, 30))() is False   # 미설정 = 안 받음
+
+
+class FakeVision:
+    def __init__(self):
+        self.calls = []
+
+    def set_sleep_mode(self, on, now_s):
+        self.calls.append(on)
+
+
+def test_send_voice_actions_sleep_goes_to_vision_not_esp32():
+    link, vis = mock.MockEsp32Link(), FakeVision()
+    n = pi_main.send_voice_actions(QueueOnly([VoiceAction("sleep", "잘게")]), link, lambda: 1, vis)
+    assert n == 1 and vis.calls == [True] and link.sent == []
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("sleep", "잘게")]), link, lambda: 1, None) == 0
+
+
 def test_main_run_sends_voice_walk_then_stop(monkeypatch, tmp_path):
     """mock 하드웨어 + 가짜 음성 부품으로 pi.main.run 전체: 출발 → walk(target_bpm), 멈춰 → stop."""
     settings = dataclasses.replace(load_settings(tmp_path / "none.env"), mock_hardware=True,

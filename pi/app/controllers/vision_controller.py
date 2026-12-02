@@ -118,6 +118,10 @@ class VisionController:
     def stop(self) -> None:
         self.worker.stop()
 
+    def set_sleep_mode(self, on: bool, now_s: float) -> None:
+        """취침 선언·해제 (음성 "잘게" 등). 메인 루프에서만 부른다 (monitor는 메인 스레드 전용)."""
+        self.monitor.set_sleep_mode(on, now_s)
+
     def tick(self, now_s: float, robot_mode: str | None, esp32_ok: bool) -> int:
         """쌓인 인식 결과를 판정하고, 때가 되면 자세를 보낸다. 반환: 이번에 판정한 프레임 수."""
         n = 0
