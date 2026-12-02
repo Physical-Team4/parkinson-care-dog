@@ -13,13 +13,12 @@ from __future__ import annotations
 import dataclasses
 import logging
 import queue
-import threading
-import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pi.app.controllers.command_controller import NAV_KINDS, CommandWorker
 from pi.app.services.nav.approach import ApproachConfig
 from pi.app.services.nav.home_map import HomeMap
 from pi.app.services.nav.runner import NavRunner, RobotView, RunnerStep
@@ -28,82 +27,21 @@ from pi.app.views.api_schemas import AlertReport
 
 log = logging.getLogger(__name__)
 
-KINDS = ["nav_go", "nav_stop"]
+KINDS = NAV_KINDS
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class CommandWorker:
-    """robot_commands 주고받기 스레드. 메인 루프는 inbox만 읽고 finish()만 부른다."""
-
-    def __init__(self, remote, poll_s: float, rooms: list[dict] | None) -> None:
-        self.remote = remote
-        self.poll_s = poll_s
-        self.inbox: queue.Queue[dict] = queue.Queue()
-        self._finish: queue.Queue[tuple[int, str, str | None]] = queue.Queue()
-        self._rooms = rooms                    # 올릴 방 목록 (성공하면 None)
-        self._cleaned = False                  # 예전 sent 정리
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, name="nav-commands", daemon=True)
-        self._warned = 0.0
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def finish(self, cmd_id: int, status: str, error: str | None = None) -> None:
-        self._finish.put((cmd_id, status, error))
-
-    def step(self) -> None:
-        """한 회차 (테스트에서 직접 부름)."""
-        try:
-            if not self._cleaned:
-                self.remote.fail_open_commands(KINDS, "restarted")
-                self._cleaned = True
-            if self._rooms is not None:
-                self.remote.set_rooms(self._rooms)
-                log.info("방 이름 %d개 올림 (지도 구조는 올리지 않음)", len(self._rooms))
-                self._rooms = None
-            pending: list[tuple[int, str, str | None]] = []
-            while True:
-                try:
-                    pending.append(self._finish.get_nowait())
-                except queue.Empty:
-                    break
-            for i, item in enumerate(pending):
-                try:
-                    self.remote.finish_command(*item)
-                except Exception:
-                    for rest in pending[i:]:     # 실패한 것부터 다음 회차에 다시
-                        self._finish.put(rest)
-                    raise
-            for row in self.remote.claim_commands(KINDS):
-                self.inbox.put(row)
-        except Exception as e:  # noqa: BLE001 - 네트워크 실패는 다음 회차에
-            now = time.monotonic()
-            if now - self._warned > 60:
-                log.warning("대시보드 명령 주고받기 실패 (다음 회차에 다시): %s", e)
-                self._warned = now
-
-    def _run(self) -> None:
-        while not self._stop.is_set():
-            self.step()
-            self._stop.wait(self.poll_s)
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread.is_alive():
-            self._thread.join(timeout=3.0)
-        self.step()                             # 마지막 결과(app_stopped 등)를 한 번 더 시도
-
-
 class NavController:
     def __init__(self, runner: NavRunner, worker: CommandWorker, send: Callable[[bytes], None],
                  next_id: Callable[[], int], submit: Callable[[Any], None], *, hz: float, ttl_ms: int,
-                 clock: Callable[[], datetime] = _utcnow) -> None:
+                 clock: Callable[[], datetime] = _utcnow, owns_worker: bool = True) -> None:
         self.runner = runner
         self.worker = worker
+        self.inbox = worker.box("nav")
+        self.owns_worker = owns_worker          # False면 main이 worker를 시작·정지 (리듬 명령과 같이 씀)
         self.send = send
         self.next_id = next_id
         self.submit = submit
@@ -122,16 +60,17 @@ class NavController:
     @property
     def idle(self) -> bool:
         """이동 중이 아니고 처리할 명령도 없음 → 메인 루프가 로봇 상태를 모으지 않아도 됨."""
-        return not self.runner.active and self.worker.inbox.empty()
+        return not self.runner.active and self.inbox.empty()
 
     def start(self) -> None:
-        self.worker.start()
+        if self.owns_worker:
+            self.worker.start()
 
     # ── 메인 루프 ──
     def tick(self, now: float, robot: RobotView, markers, fall_alarms: int = 0) -> None:
         while True:
             try:
-                cmd = self.worker.inbox.get_nowait()
+                cmd = self.inbox.get_nowait()
             except queue.Empty:
                 break
             self._handle(cmd, now, robot, fall_alarms)
@@ -175,7 +114,8 @@ class NavController:
         if self.runner.active:
             self.runner.stop()
             self._finish_run("failed", "app_stopped")
-        self.worker.stop()
+        if self.owns_worker:
+            self.worker.stop()
 
     # ── 명령 처리 ──
     def _handle(self, cmd: dict, now: float, robot: RobotView, fall_alarms: int) -> None:
@@ -218,7 +158,8 @@ class NavController:
 
 
 def build_nav(settings, remote, submit: Callable[[Any], None], send: Callable[[bytes], None],
-              next_id: Callable[[], int], *, local_time: Callable[[], Any] | None = None) -> NavController | None:
+              next_id: Callable[[], int], *, local_time: Callable[[], Any] | None = None,
+              worker: CommandWorker | None = None) -> NavController | None:
     """앱 이동 기능. NAV_APP_ENABLED=false면 None. 지도가 없어도 만든다 (명령에 no_map으로 답하고 알람)."""
     if not settings.nav_app_enabled:
         log.info("NAV_APP_ENABLED=false → 대시보드 이동 명령 끔")
@@ -232,10 +173,15 @@ def build_nav(settings, remote, submit: Callable[[Any], None], send: Callable[[b
     cfg = dataclasses.replace(cfg, explore_s=settings.nav_lost_alert_s + 60)
     runner = NavRunner(cfg, home, lost_alert_s=settings.nav_lost_alert_s, sleep_hours=settings.sleep_hours,
                        pi_low_pct=settings.pi_battery_low_pct, local_time=local_time or _local_time)
-    worker = CommandWorker(remote, settings.nav_poll_s, home.room_list() if home else [])
+    owns = worker is None
+    if worker is None:
+        worker = CommandWorker(remote, settings.nav_poll_s, kinds=[])
+    worker.add_kinds(NAV_KINDS)
+    worker.set_rooms(home.room_list() if home else [])
     log.info("대시보드 이동 명령 켬: 방 %s, 길 잃음 %d초", list(home.rooms) if home else "없음 (지도 없음)",
              settings.nav_lost_alert_s)
-    return NavController(runner, worker, send, next_id, submit, hz=settings.nav_hz, ttl_ms=settings.nav_ttl_ms)
+    return NavController(runner, worker, send, next_id, submit, hz=settings.nav_hz, ttl_ms=settings.nav_ttl_ms,
+                         owns_worker=owns)
 
 
 def _load_map(path: Path | None) -> HomeMap | None:

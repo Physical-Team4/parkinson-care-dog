@@ -84,7 +84,7 @@ SQLite 초안 대비: `pose_latest` 제거(→ Broadcast), `speakers` 제거(→
   대시보드는 10초 이하 "연결됨", 10~30초 "응답 지연", 30초 넘으면 "연결 끊김"으로 보여 준다 (`dashboard/static/js/model.js` `robotView`).
 
 ## 로봇 명령 (007, M6)
-대시보드 → 로봇 명령 통로. 지금 Pi가 처리하는 것은 `nav_go`(방으로 보내기)·`nav_stop`뿐이다. `rhythm_*`·`voice_guide_*`는 자리만 있다.
+대시보드 → 로봇 명령 통로. 지금 Pi가 처리하는 것은 `nav_go`(방으로 보내기)·`nav_stop`과 `rhythm_start`·`rhythm_stop`(2026-12-02 추가, 박자 = 설정 `target_bpm`)이다. `voice_guide_*`는 자리만 있다.
 - `robot_commands`: `kind`, `target`(nav_go의 방 키), `status` pending → sent → done/failed (15초 안에 안 가져가면 expired), `error`.
   같은 종류의 열린 명령(pending·sent)은 1개 (보호자 둘이 동시에 눌러도 한 번).
 - 대시보드는 **`rpc request_robot_command(p_kind, p_target)`로만** 넣는다 (care_team 확인, 만료·30분 넘은 sent 정리 후 insert,

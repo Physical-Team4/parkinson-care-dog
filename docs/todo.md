@@ -11,7 +11,7 @@
 | 알림 합침 기준 | 제안: 같은 source 최근 알람의 `occurred_at`부터 창 안이면 합침. 낙상류는 확인 안 된 알람에만, "N분에 1번"류는 확인된 알람에도 | `report_alert()` |
 | 과열·연결 끊김 알람 심각도 | 임시 warning, 재알림 5분 (`alert_rules.provisional=true`). 연결 끊김은 006부터 기준 30초(`after_seconds`)·끊김 구간당 1건 (2026-11-30) | `alert_rules` 값만 수정 |
 | 006 실기기 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-30, [decisions.md](decisions.md) DB 적용 기록). 남은 것: Pi 연결 상태로 장시간 오알람 0건, 앱 정지 30초 뒤 1건만 생기는지 실기기 확인. 예전 규칙으로 쌓인 `disconnected` 알람 1012건(미확인 83) 정리 여부 | 연결 끊김 오알람·중복 |
-| 대시보드→로봇 명령 통로 | 없음 (리듬 큐잉 시작/정지, F4 안내 시작). 제안 초안 [proposals/2026-11-30-robot-commands.md](proposals/2026-11-30-robot-commands.md) (`robot_commands` 표 + Pi 조회). 마이그레이션·Pi 연결은 B·C 합의 후 | 대시보드 원격 버튼 (지금 "미연동") |
+| 대시보드→로봇 명령 통로 | **2026-12-02 해결 (A)**: db 007 `robot_commands` 적용, Pi가 이동(`nav_*`)·리듬 보행(`rhythm_*`) 처리. **남은 것: F4 안내 시작(`voice_guide_*`) Pi 처리** (B). 이전: 없음 (리듬 큐잉 시작/정지, F4 안내 시작). 제안 초안 [proposals/2026-11-30-robot-commands.md](proposals/2026-11-30-robot-commands.md) (`robot_commands` 표 + Pi 조회). 마이그레이션·Pi 연결은 B·C 합의 후 | 대시보드 원격 버튼 (지금 "미연동") |
 | F5 인식 성공률 정의 | 지금은 `accepted / 전체 시도`. 정답 화자를 모르므로 오인식 미반영 → B와 합의 | `daily_speaker` |
 
 ## Supabase 관련
@@ -22,7 +22,7 @@
 | Supabase 요금제 | 무료 플랜은 1주 미사용 시 프로젝트 일시정지 가능, DB 500MB 등 → 시연 일정에 맞춰 확인 | D | 운영 |
 | 대시보드 로그인 방식 | Supabase Auth (이메일 초대 제안), 공개 가입 끄기 | D | RLS (`care_team`) |
 | 004 적용 확인 | 클라우드 `pd-dog`에 적용함 (2026-11-26). pg_cron 동작 확인(연결 끊김 알람 생성). 새 프로젝트는 Realtime이 첫 접속 뒤 초기화돼야 004가 성공 | D | 완료 |
-| 대시보드 → 로봇 명령 통로 | 리듬 큐잉 원격 시작/정지 통로 없음 (설정값만 DB로 전달). 대시보드는 인터페이스+Mock만 있음. 방식(명령 표 + Pi 조회 / Broadcast) 과 안전 조건 합의 필요 | B·C·D | F3, dashboard/progress.md |
+| 대시보드 → 로봇 명령 통로 | **2026-12-02 해결 (A)**: 리듬 시작·정지 연결 (위 행). 이전: 리듬 큐잉 원격 시작/정지 통로 없음 (설정값만 DB로 전달). 대시보드는 인터페이스+Mock만 있음. 방식(명령 표 + Pi 조회 / Broadcast) 과 안전 조건 합의 필요 | B·C·D | F3, dashboard/progress.md |
 | Pi 대기열 상태 보고 | 대시보드에 "동기화 대기 N건"을 보이려면 Pi가 `outbox` 길이를 status에 보내야 함 (`robot_status`에 컬럼 추가 필요) | B·D | 오프라인 표시 |
 | 복약 요일·Pi 설정 반영 | `medication_schedule`에 요일 없음 (요청됨). 추가 시 Pi `fetch_settings`·ESP32 F1도 수정. Pi가 설정을 부팅 때만 가져옴 → 변경 반영 주기 결정 (B) | B·D | F1 |
 | Supabase 보안 점검 경고 | 트리거 함수 3개 `search_path` 미지정(경고), 유출 비밀번호 검사 꺼짐(Auth 설정). 나머지 경고는 설계상 의도 | D | 005 마이그레이션 후보 |

@@ -22,7 +22,9 @@
 - "같은 종류 30초 내 중복은 1건으로" → `report_alert`가 처리 ([db.md](db.md#알람)).
 - `nav_lost`(M6) `detail`: `reason`(`not_found` 7분 못 찾음 / `no_route` 지도에 없는 방·경로 없음 / `no_map` 지도 파일 없음), `goal`(방 키),
   `last_marker`(마지막으로 본 마커 번호 또는 null), `searched_s`. 영상·좌표·지도 구조는 넣지 않는다.
-- Pi가 명령을 처리하는 쪽: `nav_go`·`nav_stop`만, 2초마다 `rpc claim_robot_commands`, 결과는 `robot_commands` 행 update (service_role).
+- Pi가 명령을 처리하는 쪽: `nav_go`·`nav_stop`, `rhythm_start`·`rhythm_stop` (2026-12-02), 2초마다 `rpc claim_robot_commands`, 결과는 `robot_commands` 행 update (service_role).
+  - 리듬: `rhythm_start` → ESP32 `walk`(bpm = 설정 `target_bpm`, 음성 "출발"과 같은 값), `rhythm_stop` → `stop`(이동도 멈춤). ESP32 ack로 `done`/`failed`(err), 3초 응답 없으면 `failed timeout`.
+    시작 안 함: ESP32 끊김(`esp32`), 넘어짐(`tipped`), 이동·경보·복약·발성 안내·충전 중(`busy`), 목표 박자 모름(`no_bpm`). 대시보드는 `done`/`failed`까지 기다린다.
 
 settings 형식 (Pi `fetch_settings()` 반환):
 ```json
