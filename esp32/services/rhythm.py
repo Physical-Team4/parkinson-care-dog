@@ -67,6 +67,16 @@ class Rhythm:
             log("rhythm start " + str(bpm) + " bpm, no tof")
         return True, None
 
+    def guard_pi(self, pi_alive, now):
+        """Pi 신호(hb)가 끊기면 보행을 멈춘다 (A, 2026-12-02). 보행은 Pi의 walk로만 시작하고, 대시보드 정지·
+        음성 "멈춰"도 Pi를 거친다 → USB가 빠지거나 Pi가 멈추면 멈출 방법이 전원 스위치뿐이라 스스로 선다.
+        (이동 nav_move는 이미 ttl로 멈춤.) 기준 시간은 PI_TIMEOUT_MS (Pi 무응답 경보와 같음). 반환: 멈췄으면 True"""
+        if self.mode != "idle" and not pi_alive:
+            log("pi lost -> rhythm stop")
+            self.stop(now, "pi_lost")
+            return True
+        return False
+
     def stop(self, now=None, reason="stop"):
         was_active = self.mode != "idle"
         self.mode = "idle"

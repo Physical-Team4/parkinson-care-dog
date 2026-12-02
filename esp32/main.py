@@ -40,6 +40,7 @@ def main():
         while True:
             now = utime.ticks_ms()
             serial.poll()
+            rhythm.guard_pi(hb.pi_alive(), now)   # Pi 끊김(USB 분리·Pi 멈춤·shutdown) → 보행 정지
             rhythm.tick(now)
             medication.tick(now, serial, hb)
             buzzer.tick(now)

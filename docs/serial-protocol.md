@@ -89,6 +89,8 @@
 
 ## 하트비트·장애 처리
 - ESP32는 `hb`가 **5초**(제안, `esp32/config.py` `PI_TIMEOUT_MS`) 넘게 안 오면 Pi 무응답으로 판단 (`shutdown`을 받으면 바로).
+  - **리듬 보행도 멈춘다** (2026-12-02 A, `Rhythm.guard_pi`): 보행은 Pi `walk`로만 시작하고 정지(대시보드·음성 "멈춰")도 Pi를 거쳐서,
+    USB가 빠지거나 Pi가 멈추면 멈출 방법이 전원 스위치뿐이었다. `gait_end`는 만들지만 Pi가 다시 연결돼야 전달된다. 이동(`nav_move`)은 원래 ttl 0.6초로 멈춤.
   - 이때 `touch_sos`, `med_missed`가 발생하면 현장 경보 (원격 알림 불가, [decisions.md](decisions.md) D-001).
 - 현장 소리 (`esp32/services/sounds.py`): MP3 트랙 번호(`MP3_TRACK_ALARM`·`_PI_LOW`·`_SHUTDOWN`)가 있으면 MP3, `None`이면 보드 내장 부저 (`ALARM_BEEP_*`, `PI_LOW_BEEP_TONES`, `SHUTDOWN_BEEP_TONES`).
 - Pi는 ESP32 `status`가 3초 넘게 안 오면 대시보드 `esp32_ok=false`.
