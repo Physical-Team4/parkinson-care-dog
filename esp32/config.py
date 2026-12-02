@@ -35,6 +35,7 @@ MP3_TRACK_ALARM = None
 MP3_TRACK_MEDICATION = None
 MP3_TRACK_PI_LOW = None     # TODO(D): "로봇 배터리를 충전해 주세요" 안내 (pi_low)
 MP3_TRACK_SHUTDOWN = None   # TODO(D): "로봇을 끕니다" 안내 (shutdown)
+MP3_TRACK_SOS_AGAIN = None  # "도와줘"를 한 번 들음 → "한 번 더 말씀해 주세요" (Pi cue sos_again). None이면 부저 삐삐
 # F4 발성 훈련 안내(D-016)는 Pi가 `sound`로 트랙 번호를 보낸다 → 번호는 pi/app/config.py F4_GUIDE_TRACK_* 에서만.
 # ESP32는 받은 번호를 그대로 재생 (controllers/serial_cmd.py play_sound). 문구 MP3 파일은 아직 없음 (docs/todo.md)
 
@@ -43,6 +44,7 @@ MP3_TRACK_SHUTDOWN = None   # TODO(D): "로봇을 끕니다" 안내 (shutdown)
 ALARM_BEEP_TONES = [(2000, 150), (0, 100)] * 10        # Pi 무응답 위급 경보: 빠른 삐삐삐 약 2.5초
 ALARM_BEEP_VOLUME = 300
 PI_LOW_BEEP_TONES = [(1200, 200), (900, 300), (0, 400)] * 3   # 배터리 부족: 내려가는 "띠-리" 3번
+SOS_AGAIN_BEEP_TONES = [(1800, 120), (0, 80), (1800, 120)]   # "도와줘" 한 번 들음 → 짧게 삐삐 (한 번 더 말하면 SOS)
 SHUTDOWN_BEEP_TONES = [(1000, 300), (800, 300), (600, 600)]   # 꺼짐: 낮아지는 3음 1번
 NOTICE_BEEP_VOLUME = 150
 

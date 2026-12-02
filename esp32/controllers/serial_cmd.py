@@ -128,6 +128,12 @@ class SerialCommands:
             log("pi shutdown " + str(msg.get("reason")))
         elif t == "sound":
             ok, err = self.play_sound(msg.get("track"))
+        elif t == "cue":              # Pi가 알려 주는 짧은 현장 신호 (지금은 "도와줘" 한 번 들음만)
+            if msg.get("what") == "sos_again":
+                ok = sounds.play("sos_again", self.mp3, self.buzzer, utime.ticks_ms()) is not None
+                err = None if ok else "no sound"
+            else:
+                ok, err = False, "bad cue"
         else:
             ok, err = False, "unknown"
         if msg_id is not None:

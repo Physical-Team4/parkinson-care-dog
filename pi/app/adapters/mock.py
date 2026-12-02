@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
@@ -47,6 +48,10 @@ class MockEsp32Link:
     def read_message(self, timeout_s: float) -> dict[str, Any] | None:
         if not self.connected:
             return None
+        if not self.inbox and timeout_s > 0:
+            # 실제 시리얼처럼 잠깐 기다린다 (최대 5ms). 안 기다리면 mock 메인 루프가 CPU를 독차지해
+            # 음성 스레드가 늦어지는 등 시간에 기대는 테스트가 들쭉날쭉해짐 (2026-12-02)
+            time.sleep(min(timeout_s, 0.005))
         return self.inbox.popleft() if self.inbox else None
 
     def close(self) -> None:

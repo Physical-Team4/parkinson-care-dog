@@ -43,7 +43,7 @@ def test_walk_not_sent_without_valid_bpm(bpm):
     assert VoiceCommandActions(lambda: bpm).action_for(ev("walk", "걷자")) is None
 
 
-@pytest.mark.parametrize("command,word", [("sos", "도와줘"), ("sleep", "잘게")])
+@pytest.mark.parametrize("command,word", [("sleep", "잘게")])
 def test_other_commands_are_log_only(command, word):
     acts = VoiceCommandActions(lambda: 100)
     assert acts.action_for(ev(command, word)) is None
@@ -231,3 +231,32 @@ def test_main_run_sends_voice_walk_then_stop(monkeypatch, tmp_path):
     voice_lines = [m for m in (sm.decode(x) for x in built["esp32"].sent) if m["t"] in ("walk", "stop")]
     assert [(m["t"], m.get("bpm")) for m in voice_lines] == [("walk", 104), ("stop", None)]
     assert not built["voice"]._thread.is_alive()       # 종료 시 음성 스레드도 멈춤
+
+
+# ── "도와줘" 두 번 → 위급 알람 (A 2026-12-02) ──
+def test_sos_needs_two_utterances_within_window():
+    clock = {"t": 0.0}
+    acts = VoiceCommandActions(lambda: 100, clock=lambda: clock["t"], sos_window_s=10.0)
+    a1 = acts.action_for(ev("sos", "도와줘"))
+    assert a1 == VoiceAction("sos_again", "도와줘")
+    assert sm.decode(a1.to_line(3)) == {"t": "cue", "id": 3, "what": "sos_again"}   # 부저 삐삐 (한 번 더)
+    clock["t"] = 6.0
+    assert acts.action_for(ev("sos", "도와줘")) == VoiceAction("sos", "도와줘")         # 10초 안 두 번째 → 알람
+    clock["t"] = 7.0
+    assert acts.action_for(ev("sos", "도와줘")).kind == "sos_again"                   # 다시 처음부터
+    clock["t"] = 20.0
+    assert acts.action_for(ev("sos", "도와줘")).kind == "sos_again"                   # 10초 지나면 첫 번째로
+
+
+def test_sos_said_twice_in_one_breath_is_immediate():
+    acts = VoiceCommandActions(lambda: 100)
+    assert acts.action_for(ev("sos", "도와줘 도와줘")).kind == "sos"
+
+
+def test_send_voice_actions_sos_submits_voice_alert_and_cue_goes_to_esp32():
+    link, ops = mock.MockEsp32Link(), []
+    n = pi_main.send_voice_actions(QueueOnly([VoiceAction("sos_again", "도와줘"), VoiceAction("sos", "도와줘")]),
+                                   link, lambda: 41, None, None, None, ops.append)
+    assert n == 2
+    assert [sm.decode(x)["t"] for x in link.sent] == ["cue"]
+    assert ops[0].payload["p_source"] == "voice" and ops[0].payload["p_detail"] == {"word": "도와줘"}

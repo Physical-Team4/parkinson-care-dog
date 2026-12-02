@@ -113,6 +113,13 @@ def nav_stop(msg_id: int | None = None) -> bytes:
     return encode(NAV_STOP, msg_id)
 
 
+def cue(what: str, msg_id: int) -> bytes:
+    """짧은 현장 신호. what = "sos_again" ("도와줘" 한 번 들음 → 삐삐, 한 번 더 말하면 SOS). docs/serial-protocol.md"""
+    if what not in ("sos_again",):
+        raise ValueError(f"unknown cue: {what}")
+    return encode("cue", msg_id, what=what)
+
+
 def med_ack(due: str, msg_id: int) -> bytes:
     """복약 확인됨 (음성, 또는 이미 확인된 복약을 로봇이 다시 알릴 때) → ESP32는 조용히 대기만 끝낸다."""
     return encode(MED_ACK, msg_id, due=due)
