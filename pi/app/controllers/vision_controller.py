@@ -111,9 +111,22 @@ class VisionController:
         self._last_pose_s: float | None = None
         self.last_pose = None
         self._warned_dead = False
+        self.nav_markers = False                # 이동 중(M6) → 프레임마다 마커 인식 (평소엔 잠자리 시간대만)
+        self.last_markers: list[MarkerObs] = []
+        self.last_markers_t: float | None = None
 
     def start(self) -> None:
         self.worker.start()
+
+    def markers_for_nav(self, now_s: float, max_age_s: float = 0.5) -> list[MarkerObs]:
+        """이동에 쓸 최근 마커 (오래됐으면 빈 목록 = 못 봄)."""
+        if self.last_markers_t is None or now_s - self.last_markers_t > max_age_s:
+            return []
+        return self.last_markers
+
+    @property
+    def fall_alarm_count(self) -> int:
+        return self.monitor.fall_alarm_count
 
     def stop(self) -> None:
         self.worker.stop()
@@ -131,6 +144,8 @@ class VisionController:
             except queue.Empty:
                 break
             self.last_pose = self.monitor.update(fr.people, fr.t, robot_mode, esp32_ok, fr.markers)
+            if fr.markers is not None:
+                self.last_markers, self.last_markers_t = fr.markers, fr.t
             n += 1
         if self.worker.error and not self._warned_dead:
             self._warned_dead = True
@@ -147,8 +162,10 @@ def frame_interval_s(max_fps: float | None) -> float:
     return 1.0 / max_fps if max_fps and max_fps > 0 else 0.0
 
 
-def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware: bool) -> VisionController | None:
-    """설정대로 카메라·포즈 모델을 열어 VisionController를 만든다. 못 쓰면 None (경고만, 앱은 계속)."""
+def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware: bool,
+                 nav: bool = False) -> VisionController | None:
+    """설정대로 카메라·포즈 모델을 열어 VisionController를 만든다. 못 쓰면 None (경고만, 앱은 계속).
+    nav=True면 마커 인식기를 같이 연다 (이동 중 같은 프레임에서 인식, M6)."""
     if not settings.vision_enabled:
         log.warning("VISION_ENABLED=false → 비전 끔 (낙상·무움직임 감지 안 됨)")
         return None
@@ -158,7 +175,7 @@ def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware
             from pi.app.adapters import mock
             camera = mock.MockCamera(settings.camera_width, settings.camera_height)
             estimator = mock.MockPoseEstimator()
-            markers = mock.MockMarkerDetector() if monitor.sleep_spot_active else None
+            markers = mock.MockMarkerDetector() if (monitor.sleep_spot_active or nav) else None
         else:
             if settings.pose_hef is None:
                 log.warning("POSE_HEF 미설정 → 비전 끔 (낙상·무움직임 감지 안 됨). docs/setup.md 2-3-2")
@@ -174,14 +191,18 @@ def build_vision(settings, sync: SyncService, remote: RemoteStore, mock_hardware
                 estimator.close()
                 raise
             markers = None
-            if monitor.sleep_spot_active:
+            if monitor.sleep_spot_active or nav:
                 from pi.app.adapters.markers import ArucoMarkerDetector
                 markers = ArucoMarkerDetector(settings.marker_dict)
     except Exception:
         log.exception("카메라·포즈 모델을 열지 못함 → 비전 끔 (앱은 계속)")
         return None
-    worker = VisionWorker(camera, estimator, markers, lambda: monitor.wants_markers,
+    holder: list[VisionController] = []
+    worker = VisionWorker(camera, estimator, markers,
+                          lambda: monitor.wants_markers or (bool(holder) and holder[0].nav_markers),
                           min_interval_s=0.1 if mock_hardware else frame_interval_s(settings.vision_max_fps))
     log.info("비전 켬: %s", "mock" if mock_hardware else settings.pose_hef.name)
-    return VisionController(worker, monitor, sync, remote, settings.pose_topic, settings.pose_interval_s,
-                            settings.pose_broadcast)
+    ctl = VisionController(worker, monitor, sync, remote, settings.pose_topic, settings.pose_interval_s,
+                           settings.pose_broadcast)
+    holder.append(ctl)
+    return ctl

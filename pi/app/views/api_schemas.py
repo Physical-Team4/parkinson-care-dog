@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-AlertSource = Literal["camera", "no_motion", "touch", "voice", "medication_missed"]
+AlertSource = Literal["camera", "no_motion", "touch", "voice", "medication_missed", "nav_lost"]
 PoseState = Literal["none", "standing", "sitting", "falling", "lying"]
 
 COCO_KEYPOINTS = 17

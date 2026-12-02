@@ -9,11 +9,13 @@ import time
 
 from pi.app.adapters import mock
 from pi.app.config import Settings, load_settings
+from pi.app.controllers.nav_controller import build_nav
 from pi.app.controllers.robot_controller import RobotController
 from pi.app.controllers.vision_controller import build_vision
 from pi.app.controllers.voice_controller import build_voice
 from pi.app.models.outbox import Outbox
 from pi.app.services.medication_sync import MedicationSync
+from pi.app.services.nav.runner import RobotView
 from pi.app.services.power import BatteryPolicy, PowerGuard
 from pi.app.services.settings_sync import SettingsSync
 from pi.app.services.sync import SyncService
@@ -55,16 +57,20 @@ def build(settings: Settings):
                            settings.pi_battery_shutdown_pct, settings.pi_shutdown_confirm_checks,
                            settings.pi_shutdown_on_power_loss)
     guard = PowerGuard(power, esp32, sync, host, policy, ctrl.next_id)
-    vision = build_vision(settings, sync, remote, settings.mock_hardware)   # 못 쓰면 None (경고, 앱은 계속)
-    return esp32, ctrl, guard, settings_sync, vision
+    nav = build_nav(settings, remote, sync.submit, esp32.send, ctrl.next_id)   # 대시보드 이동 (A, M6). 끄면 None
+    vision = build_vision(settings, sync, remote, settings.mock_hardware, nav=nav is not None)   # 못 쓰면 None
+    return esp32, ctrl, guard, settings_sync, vision, nav
 
 
 def run(settings: Settings, max_seconds: float | None = None) -> None:
-    esp32, ctrl, guard, settings_sync, vision = build(settings)
+    esp32, ctrl, guard, settings_sync, vision, nav = build(settings)
     voice = build_voice(settings, ctrl.remote)   # VOICE_COMMANDS_ENABLED=false(기본)면 None (B)
     started = last_hb = last_status = last_flush = last_power = last_med = time.monotonic()
     if vision is not None:
         vision.start()
+    if nav is not None:
+        nav.start()
+    pi_power = PiPowerCache(ctrl.power)
     if voice is not None:
         try:
             voice.start()
@@ -74,7 +80,7 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
             if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부). 잘게 → 비전
-                send_voice_actions(voice, esp32, ctrl.next_id, vision)
+                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav)
             now = time.monotonic()
             if now - last_power >= settings.power_check_interval_s:
                 last_power = now
@@ -98,10 +104,16 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
             msg = esp32.read_message(timeout_s=0.05)
             if msg is not None:
                 ctrl.handle_esp32_message(msg)
+                if nav is not None and msg.get("t") == sm.ACK:   # 이동 nav_move의 응답 (front_cm·거절) (A)
+                    nav.on_ack(msg, time.monotonic())
             if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
                 vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())
+            if nav is not None:      # 대시보드 이동 명령 처리 + 이동 중 nav_move (A, M6)
+                tick_nav(nav, vision, ctrl, pi_power, time.monotonic())
             # TODO(B): 음성 복약 확인 (ctrl.medication + sm.med_ack), "도와줘" 연결은 담당자 협의 후
     finally:
+        if nav is not None:
+            nav.close()             # 이동 중이면 nav_stop + 결과 app_stopped
         if voice is not None:
             voice.stop()
         if vision is not None:
@@ -109,10 +121,50 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
         esp32.close()
 
 
-def send_voice_actions(voice, esp32, next_id, vision=None) -> int:
-    """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보내고, sleep(잘게)은 비전 취침 선언. 처리한 개수."""
+class PiPowerCache:
+    """이동 판단용 Pi 배터리 (I²C를 루프마다 읽지 않게 5초 캐시)."""
+
+    def __init__(self, power, every_s: float = 5.0) -> None:
+        self.power, self.every_s = power, every_s
+        self._t: float | None = None
+        self.pct: float | None = None
+        self.charging: bool | None = None
+
+    def read(self, now: float) -> tuple[float | None, bool | None]:
+        if self._t is None or now - self._t >= self.every_s:
+            self._t = now
+            try:
+                self.pct, self.charging = self.power.battery_pct(), self.power.charging()
+            except Exception:  # noqa: BLE001
+                self.pct, self.charging = None, None
+        return self.pct, self.charging
+
+
+def tick_nav(nav, vision, ctrl, pi_power: PiPowerCache, now: float) -> None:
+    if nav.idle:                     # 대부분의 시간: 할 일 없음 (루프를 가볍게)
+        if vision is not None:
+            vision.nav_markers = False
+        return
+    pct, charging = pi_power.read(now)
+    robot = RobotView(esp32_ok=ctrl.esp32_ok(now), mode=ctrl.esp32_mode(now),
+                      tipped=bool(ctrl.esp32_field("robot_tipped", now)), pi_battery_pct=pct, pi_charging=charging,
+                      camera_ok=vision is not None and vision.worker.alive)
+    markers = vision.markers_for_nav(now) if vision is not None else []
+    nav.tick(now, robot, markers, vision.fall_alarm_count if vision is not None else 0)
+    if vision is not None:
+        vision.nav_markers = nav.active
+
+
+def send_voice_actions(voice, esp32, next_id, vision=None, nav=None) -> int:
+    """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보내고, sleep(잘게)은 비전 취침 선언. 처리한 개수.
+    이동 중(M6)에는 "출발"(walk)을 보내지 않는다 (팀 합의 2026-12-02). "멈춰"는 항상 보낸다 (이동도 멈춤)."""
     sent = 0
     for action in voice.drain():
+        if action.kind == "walk" and nav is not None and nav.active:
+            log.info("음성 '%s' → 이동 중이라 보행 시작 안 함", action.word)
+            continue
+        if action.kind == "stop" and nav is not None:
+            nav.cancel(f"음성 '{action.word}'")   # ESP32 stop이 이동도 멈춤 → Pi도 nav_move를 그만 보냄
         if action.kind == "sleep":
             if vision is None:
                 log.warning("음성 '%s' → 취침 선언 못 함: 비전 꺼짐", action.word)

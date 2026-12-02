@@ -40,6 +40,7 @@ export const KIND = {
   robot_tipped:      {name: "로봇 넘어짐",          title: "로봇이 넘어졌어요", icon: "🐕", level: "warn"},
   overheat:          {name: "과열",                title: "라즈베리파이 과열", icon: "🌡️", level: "warn"},
   disconnected:      {name: "로봇 연결 끊김",       title: "로봇 연결 끊김",   icon: "📶", level: "warn"},
+  nav_lost:          {name: "로봇 길 잃음",         title: "로봇이 길을 잃었어요", icon: "🧭", level: "warn"},   // M6: 7분 못 찾음·경로 없음
   test:              {name: "테스트",               title: "테스트 알람",      icon: "🧪", level: "crit"},   // Mock 전용
 };
 export const kind = s => KIND[s] || {name: s, title: "알람", icon: "⚠️", level: "crit"};
@@ -249,7 +250,53 @@ export const COMMAND_ERROR = {
   network: "인터넷 연결이 끊겨 명령을 보내지 못했어요.",
   busy: "로봇이 다른 동작(보행·복약 알림 등) 중이라 시작하지 않았어요.",
   duplicate: "같은 명령이 이미 처리 중이에요 (다른 보호자가 먼저 보냈을 수 있어요).",
+  // ── 로봇 이동 (M6, robot_commands nav_go 결과 error) ──
+  lost: "7분 동안 길(마커)을 찾지 못해 그 자리에 멈췄어요. 로봇을 옮기거나 다시 보내 주세요.",
+  no_route: "로봇 집 지도에 없는 방이에요. 지도를 확인하세요.",
+  no_map: "로봇에 집 지도가 없어요. 지도 파일을 확인하세요.",
+  sleep_hours: "취침 시간에는 이동하지 않아요 (어두우면 길을 잘 못 봐요).",
+  pi_low: "라즈베리파이 배터리가 부족해요. 충전한 뒤 보내 주세요.",
+  tipped: "로봇이 넘어져 있어요. 먼저 세워 주세요.",
+  camera: "로봇 카메라가 꺼져 있어 길을 볼 수 없어요.",
+  esp32: "MechDog 몸(ESP32)이 응답하지 않아요.",
+  interrupted: "다른 동작(경보·복약 알림·보행)이 시작돼 이동을 멈췄어요.",
+  fall_alarm: "낙상이 감지돼 이동을 멈췄어요. 알람을 먼저 확인하세요.",
+  cancelled: "이동을 멈췄어요.",
+  restarted: "로봇 앱이 다시 시작돼 이동이 끝났어요.",
+  app_stopped: "로봇 앱이 꺼져 이동이 끝났어요.",
+  stale: "로봇이 이동 결과를 알리지 못했어요 (꺼졌거나 다시 시작됨).",
+  expired: "로봇이 명령을 가져가지 않았어요 (꺼져 있거나 인터넷 끊김).",
+  forbidden: "권한이 없어요 (돌봄팀에 등록된 계정인지 확인하세요).",
 };
+
+/** 로봇 이동(방으로 보내기) 시작 전 조건 (M6). null=가능. 로봇 쪽에서도 다시 확인한다 (지도·취침 시간·배터리) */
+export function navStartBlock(robot, target){
+  if (!target) return "갈 방을 고르세요";
+  if (!robot.status || robot.online !== true) return "로봇이 연결돼 있지 않아요";
+  if (robot.delayed) return "로봇 신호가 늦게 오고 있어요. 잠시 뒤 다시 시도하세요";
+  const s = robot.status;
+  if (!s.esp32_ok) return "MechDog 몸(ESP32)이 응답하지 않아요";
+  if (s.robot_tipped) return "로봇이 넘어져 있어요. 먼저 세워 주세요";
+  if (s.mode === "navigating") return "로봇이 이미 이동 중이에요";
+  if (s.mode && !["idle"].includes(s.mode)) return `로봇이 지금 "${MODE_LABEL[s.mode] || s.mode}"이라 보낼 수 없어요`;
+  if (has(s.dog_battery_pct) && s.dog_battery_pct < 20) return "MechDog 배터리가 20% 미만이에요";
+  return null;
+}
+
+/** robot_commands 행 → 화면 문장 {text, cls, done}. rooms: [{key,label}] */
+export function navResultView(cmd, rooms = []){
+  if (!cmd) return {text: "-", cls: "info", done: true};
+  const label = (rooms.find(r => r.key === cmd.target) || {}).label || cmd.target || "";
+  if (cmd.kind === "nav_stop") return cmd.status === "done" ? {text: "✓ 로봇에 멈춤을 전달했어요.", cls: "ok", done: true}
+    : cmd.status === "pending" || cmd.status === "sent" ? {text: "로봇에 멈춤을 보내는 중…", cls: "info", done: false}
+    : {text: "✗ 멈춤 전달 실패 — " + (COMMAND_ERROR[cmd.error || cmd.status] || cmd.error || cmd.status), cls: "err", done: true};
+  if (cmd.status === "pending") return {text: `"${label}"(으)로 보내는 중… (로봇이 가져가기를 기다림)`, cls: "info", done: false};
+  if (cmd.status === "sent") return {text: `🧭 "${label}"(으)로 이동 중이에요.`, cls: "info", done: false};
+  if (cmd.status === "done") return cmd.error === "cancelled" ? {text: `■ "${label}" 이동을 멈췄어요.`, cls: "info", done: true}
+    : {text: `✓ "${label}"에 도착했어요.`, cls: "ok", done: true};
+  const why = cmd.status === "expired" ? "expired" : cmd.error;
+  return {text: `✗ "${label}" 이동 실패 — ` + (COMMAND_ERROR[why] || why || "알 수 없는 이유"), cls: "err", done: true};
+}
 
 /** F4 안내 원격 시작 전 조건. null=가능. 안내형은 마이크를 쓰지 않지만 MP3를 박자음과 같이 쓰므로 대기 중에만 */
 export function voiceGuideStartBlock(robot){

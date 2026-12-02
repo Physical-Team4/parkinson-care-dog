@@ -5,12 +5,17 @@
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 import requests
 
 from pi.app.adapters.base import RemoteError
 from pi.app.views.api_schemas import Op
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class SupabaseRest:
@@ -50,6 +55,27 @@ class SupabaseRest:
     def broadcast(self, topic: str, event: str, payload: dict) -> None:
         body = {"messages": [{"topic": topic, "event": event, "payload": payload, "private": True}]}
         self._call("POST", "/realtime/v1/api/broadcast", json=body)
+
+    # ── 대시보드 명령 (db 007, M6) ──
+    def claim_commands(self, kinds: list[str]) -> list[dict]:
+        """pending 명령을 sent로 바꾸며 가져온다 (만료 정리 포함). 반환: robot_commands 행 목록."""
+        return self._call("POST", "/rest/v1/rpc/claim_robot_commands", json={"p_kinds": kinds}).json() or []
+
+    def finish_command(self, cmd_id: int, status: str, error: str | None = None) -> None:
+        self._call("PATCH", "/rest/v1/robot_commands", params={"id": f"eq.{cmd_id}"},
+                   json={"status": status, "error": error, "finished_at": _now_iso()},
+                   headers={"Prefer": "return=minimal"})
+
+    def fail_open_commands(self, kinds: list[str], error: str) -> None:
+        """Pi 시작 시: 예전 실행에서 sent로 남은 명령을 실패로 닫는다 (재부팅 등)."""
+        self._call("PATCH", "/rest/v1/robot_commands",
+                   params={"status": "eq.sent", "kind": f"in.({','.join(kinds)})"},
+                   json={"status": "failed", "error": error, "finished_at": _now_iso()},
+                   headers={"Prefer": "return=minimal"})
+
+    def set_rooms(self, rooms: list[dict]) -> None:
+        """방 이름 목록 통째로 바꿈 ([{key, label}], 지도 구조는 보내지 않음)."""
+        self._call("POST", "/rest/v1/rpc/set_robot_rooms", json={"p_rooms": rooms})
 
     def fetch_settings(self) -> dict:
         s = self._call("GET", "/rest/v1/settings",

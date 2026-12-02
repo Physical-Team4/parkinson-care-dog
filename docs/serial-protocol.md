@@ -75,7 +75,9 @@
   `TIP_HOLD_MS`(1초) 이어지면 true, 둘 다 `TIP_CLEAR_DEG`(30°) 미만으로 `TIP_CLEAR_MS`(2초) 이어지면 false (잠깐 들거나 부딪힌 것은 무시).
   IMU를 못 쓰면 `null`. IMU는 기울기만 주고 방향(yaw)은 없음. true가 되면 Supabase 트리거가 `robot_tipped` 알람(warning)을 만든다.
 
-## 제안 중 (합의 전, 아직 구현 안 함)
+## 로봇 이동 `nav_*` (확정 2026-12-02, 팀 합의 — M6 [제안서](proposals/2026-12-02-m6-nav-app.md) 7절)
+- 아래 "시험 구현" 내용을 그대로 확정한다. `nav_blocked` 알림·`status.front_cm`은 만들지 않는다 (ack `err obstacle`·`front_cm`으로 대신).
+  Pi 앱에서는 `controllers/nav_controller.py`가 대시보드 이동 명령으로 보낸다 (개발 스크립트 `nav_approach`도 같음).
 - **로봇 이동** (A, 2026-11-27): `nav_move`(보폭 mm·각도 °·TTL)·`nav_stop`, `nav_blocked`, `status.front_cm`, `mode: navigating`,
   ESP32 안전 규칙(초음파 정지·TTL 정지·기울기 정지). 상세는 [navigation.md](navigation.md) §6. C·D 검토 후 위 표로 옮긴다.
   - **시험 구현 (2026-11-30, A, 합의 전)**: `nav_move {stride, angle, ttl_ms}` → `ack`(거절 `err`: `busy` F3 보행 중 / `no_pi` 하트비트 없음 / `tipped` / `obstacle` 앞 장애물 / `bad`),
@@ -83,7 +85,7 @@
     **앞 초음파 `NAV_STOP_CM`(25cm) 안 장애물 2번 연속** (앞으로 걸을 때만, 제자리 회전은 허용. 2026-11-30 추가).
     `nav_move`의 **`ack`에 `front_cm`**(앞 초음파 cm, 최근 1초 안 값, 없으면 필드 없음)을 덧붙인다 (2026-12-01): 제자리 회전 중에도 읽어
     Pi가 둘러보며 **가장 트인 쪽**을 고른다. 그래서 Pi는 nav_move에 id를 붙인다 (5Hz ack).
-    **아직 없음**: `nav_blocked` 알림 메시지, `status.front_cm` (status는 256바이트 한도에 가까워 ack로 대신). 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
+    **만들지 않음 (확정)**: `nav_blocked` 알림 메시지, `status.front_cm` (status는 256바이트 한도에 가까워 ack로 대신). 코드 `esp32/services/nav.py`, `pi/app/services/nav/`.
 
 ## 하트비트·장애 처리
 - ESP32는 `hb`가 **5초**(제안, `esp32/config.py` `PI_TIMEOUT_MS`) 넘게 안 오면 Pi 무응답으로 판단 (`shutdown`을 받으면 바로).

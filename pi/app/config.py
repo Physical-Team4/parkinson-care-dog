@@ -247,6 +247,10 @@ class Settings:
                                         # 50cm 밖 물체도 다가가다 30cm가 되면 비켜 간다 (A 요청 2026-12-01). None이면 ESP32 정지만
     nav_home_map: Path | None = None    # 집 지도(마커 연결표, services/nav/home_map.py). 기본 ~/pd-dog-data/home_map.yaml (.env NAV_HOME_MAP)
     nav_find_s: float = 10.0           # 시작 후 마커를 한 번도 못 봤을 때 이만큼 기다림 ("찾는 중")
+    # M6 앱 이동 (대시보드 robot_commands, controllers/nav_controller.py). false면 명령을 가져오지 않음 (.env NAV_APP_ENABLED)
+    nav_app_enabled: bool = True
+    nav_poll_s: float = 2.0             # 대시보드 명령 가져오기 주기 (별도 스레드)
+    nav_lost_alert_s: float = 420.0     # 지도 마커를 이만큼(7분) 못 보면 멈춤 + "길 잃음" 알람 (A 결정 2026-12-02, .env NAV_LOST_ALERT_S)
 
     # 주기 (docs/api.md)
     status_interval_s: float = 2.0
@@ -316,6 +320,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         queue_path=Path(env.get("PD_DOG_QUEUE_PATH") or data_dir / "outbox.db"),
         log_dir=Path(env.get("PD_DOG_LOG_DIR") or data_dir / "logs"),
         nav_home_map=Path(env.get("NAV_HOME_MAP") or data_dir / "home_map.yaml"),
+        nav_app_enabled=_bool(env.get("NAV_APP_ENABLED"), default=True),
+        nav_lost_alert_s=_float(env.get("NAV_LOST_ALERT_S"), 420.0),
         model_dir=model_dir,
         pose_hef=pose_hef,
         marker_size_cm=_opt_float(env.get("MARKER_SIZE_CM")),

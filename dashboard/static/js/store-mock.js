@@ -21,7 +21,7 @@ export class MockStore {
   constructor(demo, {storage = (typeof window !== "undefined" ? safeStorage() : null), now = () => Date.now(),
                      commandDelayMs = COMMAND_DELAY_MS} = {}){
     this.mode = "mock";
-    this.capabilities = {demo: true, rhythmCommands: true, voiceGuideCommands: true};
+    this.capabilities = {demo: true, rhythmCommands: true, voiceGuideCommands: true, navCommands: true};
     this.demoData = demo || {doses: [["08:00", "아침 약"]], week: {}, voiceId: {}};
     this.storage = storage; this.now = now; this.commandDelayMs = commandDelayMs;
     this.lastOkAt = 0; this.online = true;
@@ -31,6 +31,7 @@ export class MockStore {
     this.dashboardNet = true;                        // 대시보드 인터넷 끊김 흉내
     this.commandFail = null; this.rhythm = null;     // 리듬 명령 실패 흉내 / 적용된 명령
     this.inFlight = new Set();                       // 처리 중인 명령 (여러 탭·보호자가 동시에 눌러도 1번만)
+    this.navCommands = []; this.navMockSeconds = 20;  // 로봇 이동 흉내 (M6)
     this.voiceGuide = null;                          // F4 안내 흉내 {step, until}
     this.alertListeners = new Set(); this.poseSubs = new Set();
     this.demo = this._demoApi();
@@ -244,6 +245,42 @@ export class MockStore {
       return {ok: true};
     });
   }
+  // ── 로봇 이동 흉내 (M6): 방 목록은 예시. 보내면 "이동 중" → navMockSeconds 뒤 도착 ──
+  async listRooms(){
+    return this.rooms || [{key: "living", label: "거실"}, {key: "bedroom", label: "안방"}, {key: "kitchen", label: "부엌"}];
+  }
+  async navCommand(id){ this._navTick(); return this.navCommands.find(c => c.id === id) || null; }
+  async latestNavCommand(){ this._navTick(); return [...this.navCommands].reverse().find(c => c.kind === "nav_go") || null; }
+  _navTick(){
+    const c = this.navCommands.find(x => x.kind === "nav_go" && x.status === "sent");
+    if (c && this.now() - c.startedMs >= this.navMockSeconds * 1000){
+      Object.assign(c, {status: "done", error: null, finished_at: new Date(this.now()).toISOString()});
+      if (this.status && this.status.mode === "navigating") this.status.mode = "idle";
+    }
+  }
+  async sendNavCommand(cmd, {target = null} = {}){
+    this._navTick();
+    return this._command("nav", () => {
+      const id = this.navCommands.length + 1, at = new Date(this.now()).toISOString();
+      const moving = this.navCommands.find(x => x.kind === "nav_go" && x.status === "sent");
+      if (cmd === "stop"){
+        if (moving) Object.assign(moving, {status: "done", error: "cancelled", finished_at: at});
+        if (this.status && this.status.mode === "navigating") this.status.mode = "idle";
+        const row = {id, kind: "nav_stop", target: null, status: "done", error: null, requested_at: at, finished_at: at};
+        this.navCommands.push(row);
+        return {ok: true, id, row};
+      }
+      if (cmd !== "go" || !target) return {ok: false, error: "rejected"};
+      if (moving) return {ok: false, error: "duplicate"};
+      if (this.rhythm?.mode === "walking" || this.voiceGuide) return {ok: false, error: "busy"};
+      const row = {id, kind: "nav_go", target, status: "sent", error: null, requested_at: at, finished_at: null,
+                   startedMs: this.now()};
+      this.navCommands.push(row);
+      if (this.status) this.status.mode = "navigating";
+      return {ok: true, id, row};
+    });
+  }
+
   /** F4 음성 안내 흉내: 실제 소리 없음. 로봇 mode를 "voice"로 잠깐 바꿔 화면 흐름만 확인 */
   async sendVoiceGuideCommand(cmd){
     return this._command("voice_guide", () => {

@@ -12,8 +12,8 @@ edges:                    # 이어진 길목 (양방향). turn: from 마커에 �
   - {from: 2, to: 3, turn: left}
   - {from: 2, to: 4, turn: right}
   - {from: 3, to: 10}
-rooms:                    # 목적지 이름 → 도착 기준 마커
-  living: 1
-  bedroom: 3
-  kitchen: 4
-  bed: 10
+rooms:                    # 목적지 이름 → 도착 기준 마커. {marker, label}로 쓰면 label이 대시보드 버튼 이름 (M6)
+  living: {marker: 1, label: 거실}       # 대시보드에는 키·label만 올라간다 (마커 번호·연결은 Pi에만)
+  bedroom: {marker: 3, label: 안방}
+  kitchen: {marker: 4, label: 부엌}
+  bed: 10                                # 숫자만 쓰면 버튼 이름 = 키
