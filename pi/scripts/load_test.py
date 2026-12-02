@@ -102,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--interval", type=float, default=30.0, help="기록 간격 (초)")
     ap.add_argument("--no-voice", action="store_true", help="마이크·VAD 끔")
     ap.add_argument("--asr", action="store_true", help="발화마다 음성 인식도 (.env STT_BACKEND)")
+    ap.add_argument("--live", type=float, default=5.0,
+                    help="이 초마다 인식 결과 한 줄 (사람 수·신뢰도·마커 번호). 0이면 끔")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     s = load_settings()
@@ -135,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
     c0 = last_c = cpu_times()
     frames_last = people_frames = marker_frames = 0
     utt_last = 0
+    seen_n = seen_people = 0                     # 이번 구간에 판정 큐에서 꺼낸 프레임 / 사람 보인 프레임
+    seen_ids: set[int] = set()
+    live_last, live_people, live_score, live_ids = time.monotonic(), 0, 0.0, set()
     fps_list: list[float] = []
     sys_list: list[float] = []
     temps: list[float] = []
@@ -143,19 +148,35 @@ def main(argv: list[str] | None = None) -> int:
           f"{'' if voice is None else ' + 마이크·VAD' + (' + 인식(' + s.stt_backend + ')' if args.asr else '')}"
           f", {args.minutes:g}분, {args.interval:g}초마다 기록. Ctrl+C로 일찍 끝내도 요약 출력")
     print(f"시작 잔량 {fmt(soc0, '.1f')}% / {fmt(v0, '.2f')}V")
-    print("  경과   비전FPS  발화  CPU시스템  CPU이프로세스  온도   throttled  잔량    전압")
+    print("  경과   비전FPS  발화  CPU시스템  CPU이프로세스  온도   throttled  잔량    전압   사람%  마커")
+    if args.live:
+        print(f"  (인식 확인: {args.live:g}초마다 '·' 줄 — 사람 수·신뢰도·마커 번호. 끄려면 --live 0)")
     try:
         while time.monotonic() - t0 < args.minutes * 60:
             try:
                 fr = worker.results.get(timeout=0.5)
                 people_frames += bool(fr.people)
                 marker_frames += bool(fr.markers)
+                seen_n += 1
+                seen_people += bool(fr.people)
+                ids = {m.marker_id for m in fr.markers or []}
+                seen_ids |= ids
+                live_ids |= ids
+                if fr.people:
+                    live_people = max(live_people, len(fr.people))
+                    live_score = max(live_score, max(p.score for p in fr.people))
             except queue.Empty:
                 pass
             if worker.error:
                 print(f"비전 중단: {worker.error}")
                 break
             now = time.monotonic()
+            if args.live and now - live_last >= args.live:
+                who = f"사람 {live_people}명 (신뢰도 최고 {live_score:.2f})" if live_people else "사람 없음"
+                mk = f"마커 {sorted(live_ids)}" if live_ids else "마커 없음"
+                print(f"    · {(now - t0) / 60:4.1f}분  {who}, {mk}"
+                      + (f", 발화 누적 {voice.utterances}" if voice else ""), flush=True)
+                live_last, live_people, live_score, live_ids = now, 0, 0.0, set()
             if now - last < args.interval:
                 continue
             dt = now - last
@@ -175,8 +196,11 @@ def main(argv: list[str] | None = None) -> int:
             if thr is not None:
                 thr_seen.add(thr)
             print(f"  {(now - t0) / 60:5.1f}분  {fps:6.1f}  {utt - utt_last:4d}  {fmt(sys_cpu, '7.0f')}%  "
-                  f"{proc:9.0f}%     {fmt(temp, '5.1f')}°C  {fmt(thr, '#x'):>8}  {fmt(soc, '5.1f')}%  {fmt(volt, '.2f')}V",
+                  f"{proc:9.0f}%     {fmt(temp, '5.1f')}°C  {fmt(thr, '#x'):>8}  {fmt(soc, '5.1f')}%  {fmt(volt, '.2f')}V"
+                  f"  {seen_people / max(seen_n, 1) * 100:4.0f}%  {sorted(seen_ids) or '-'}",
                   flush=True)
+            seen_n = seen_people = 0
+            seen_ids = set()
             last, last_proc, last_c, frames_last, utt_last = now, time.process_time(), c, worker.frames, utt
     except KeyboardInterrupt:
         print("Ctrl+C → 요약")
