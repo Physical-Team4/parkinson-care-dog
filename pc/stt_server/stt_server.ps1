@@ -111,13 +111,18 @@ switch ($Action) {
         Write-Output "`n[점검 - 읽기만 함]"
         $rules = Get-NetFirewallPortFilter -Protocol TCP -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq "$Port" } |
                  Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' }
-        Write-Output ("  방화벽 포트 규칙(TCP $Port 수신): " + $(if ($rules) { ($rules | ForEach-Object { "$($_.DisplayName) [$($_.Profile), $($_.Action)]" }) -join '; ' } else { "없음" }))
         $exe = try { Find-Exe } catch { $null }
         $app = $null
         if ($exe) {
             $app = Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program -eq $exe } |
                    Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' }
         }
+        # 포트와 프로그램이 둘 다 걸린 규칙은 포트 필터 목록에서 빠질 때가 있다 (RemoteAddress 변경 뒤 확인) → 프로그램 규칙 쪽에서도 찾는다
+        $both = @($app | Where-Object { @(($_ | Get-NetFirewallPortFilter).LocalPort) -contains "$Port" })
+        $rules = @(@($rules) + $both | Where-Object { $_ } | Sort-Object Name -Unique)
+        Write-Output ("  방화벽 포트 규칙(TCP $Port 수신): " + $(if ($rules) { ($rules | ForEach-Object {
+            $ra = (@(($_ | Get-NetFirewallAddressFilter).RemoteAddress) -join ',')
+            "$($_.DisplayName) [$($_.Profile), $($_.Action), 허용 대상 $ra]" }) -join '; ' } else { "없음" }))
         Write-Output ("  방화벽 프로그램 규칙(서버 exe): " + $(if ($app) { ($app | ForEach-Object { "[$($_.Profile), $($_.Action)]" }) -join ' ' } else { "없음" }))
         if (-not $rules -and -not $app) { Write-Output "  → 허용 규칙이 없어 Pi에서 접속이 막힐 수 있음 (README 방화벽 단계)" }
         Write-Output "  → 규칙의 Profile이 위 '네트워크 종류'(Public/Private)를 포함해야 적용됨"
