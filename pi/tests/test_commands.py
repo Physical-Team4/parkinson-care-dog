@@ -26,11 +26,13 @@ def utt(t=1.0, seconds=0.5):
 
 def test_documented_commands():
     assert COMMANDS == {"출발": "walk", "걷자": "walk", "멈춰": "stop", "멈춰 주세요": "stop",
-                        "도와줘": "sos", "도와줘 도와줘": "sos", "잘게": "sleep"}
+                        "도와줘": "sos", "도와줘 도와줘": "sos", "잘게": "sleep",
+                        "약 먹기 완료": "med", "약 먹기 완료요": "med"}
 
 
 @pytest.mark.parametrize("text,command", [("출발", "walk"), ("걷자", "walk"), ("멈춰", "stop"),
-                                          ("멈춰 주세요", "stop"), ("도와줘", "sos"), ("잘게", "sleep")])
+                                          ("멈춰 주세요", "stop"), ("도와줘", "sos"), ("잘게", "sleep"),
+                                          ("약 먹기 완료", "med"), ("약 먹기 완료요", "med")])
 def test_command_mapping(text, command):
     r = CommandRecognizer(mock.MockRecognizer([text], conf=0.7)).handle(utt(2.0))
     assert r.event.command == command and r.event.word == text
@@ -47,7 +49,9 @@ def test_spacing_differences_are_the_same_command(text):
     "", "안녕 세요", "오늘 날씨 좋네", "하나 둘 셋넷 다섯", "출발해",
     "찰게", "살게", "엄춰", "톱",                                       # STT 오인식 결과는 별칭으로 받지 않음
     "멈추지 마", "출발하지 마", "출발 하지 마", "멈춰 주세요 제발",        # 명령어를 포함하거나 비슷한 말
-    "멈춰 멈춰", "어 멈춰", "어 멈춰 출발", "멈춰 줘", "こった"])         # 발화 전체가 같아야 함
+    "멈춰 멈춰", "어 멈춰", "어 멈춰 출발", "멈춰 줘", "こった",          # 발화 전체가 같아야 함
+    "약 먹기 완료 안 했어", "약 먹기 안 했어", "약 먹기 완료했어", "약 먹기 미완료",   # 복약: 부정형·다른 질문형 (D-025)
+    "약 먹었어", "약 먹었어요", "복약 완료", "약 복용 완료", "약 먹기"])     # 채택 안 한 후보·일부만
 def test_not_a_command(text):
     r = CommandRecognizer(mock.MockRecognizer([text])).handle(utt())
     assert r.event is None and r.text == text and not r.ignored

@@ -59,7 +59,8 @@ class VoiceCommandController:
         self._thread = threading.Thread(target=self._run, name="voice-commands", daemon=True)
         self._thread.start()
         log.info("음성 명령 연결 켬: 출발/걷자 → walk, 멈춰/멈춰 주세요 → stop, 잘게 → 취침 선언(취침 시간대만), "
-                 "도와줘 → 10초 안 두 번이면 위급 알람(첫 번째는 부저 sos_again)")
+                 "도와줘 → 10초 안 두 번이면 위급 알람(첫 번째는 부저 sos_again), "
+                 "약 먹기 완료/약 먹기 완료요 → 복약 확인(복약 대기 중만)")
 
     def step(self) -> None:
         """마이크 한 덩어리 처리 (스레드 루프 한 번, 테스트에서 직접 부름)."""

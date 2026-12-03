@@ -2,7 +2,7 @@
 
 | ID | 기능 | 방법 | 처리 위치 | 담당 |
 |---|---|---|---|---|
-| F1 | 복약 알림 | 타이머 + 터치 (AI 없음). 30분 미확인 시 보호자 알림 | ESP32 (알림 전송은 Pi) | D |
+| F1 | 복약 알림 | 타이머 + 터치 (AI 없음). 음성 "약 먹기 완료"로도 확인 (D-025). 30분 미확인 시 보호자 알림 | ESP32 (알림 전송은 Pi) | D |
 | F2 | 위급 신고 | 터치 3초 / "도와줘" 음성 | ESP32 + Pi | D (+B 음성) |
 | F3 | 리듬 큐잉 보행 | 박자 타이머 + "출발/걷자", "멈춰/멈춰 주세요". 50~110 BPM (기본 50, D-023). MP3 박자음 + 레이저 깜빡임. ToF로 사용자가 멀어지면 대기 | ESP32 (보행·박자) + Pi (음성) | C (+B 음성) |
 | F4 | 발성 훈련 안내 | MechDog MP3로 발성 훈련 음성 안내. 측정·판정 없음, 마이크 안 씀 ([아래](#f4-발성-훈련-음성-안내-d-016), D-016). 측정형은 보류 | Pi → ESP32 (MP3) | B (+D·C 소리) |
@@ -218,7 +218,7 @@ F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인�
 | Phase 5 | 음성 명령 인식 + 명령 분류 (로그만). VAD 발화 단위 SenseVoiceSmall, 문장부호·공백을 뺀 **발화 전체**가 명령어와 같을 때만 명령 (STOP은 "멈춰"·"멈춰 주세요", 2026-12-01) (`adapters/sense_voice.py`, `services/voice/commands.py`, `vad_check --asr`). Vosk는 근접 발화 0/10이라 뺌 (D-017). 보행 중 수신 포함, 보행 중 "출발" 재수신 처리 검토 | 명령어 목록은 지금 문서의 것만, 복약 확인 단어는 보류. 재수신 처리는 C와 |
 | Phase 6 | **제외 (D-021, 2026-12-02)**. 이전 계획: F5 등록·인식, 임베딩 Pi 로컬 저장, `SpeakerEvent` | — |
 | Phase 5 다음 | **2026-12-02 연결 (A)**: 대시보드 F4 카드 시작·멈춤 → `robot_commands` `voice_guide_*` → `controllers/voice_guide_controller.py` → 기존 안내 서비스, 안내 중 status `mode=voice`, 음성 명령 인식기 guard로 안내 음성 무시, 음성 "멈춰"·다른 동작 시작 시 안내 멈춤. **남은 것: MP3 안내 파일 5개와 번호(`F4_GUIDE_TRACK_*`), 안내 길이 실측(`F4_GUIDE_PROMPT_S`)**. 이전: F4 음성 안내 연결 (B): 시작 트리거·`pi.main` 연결, 안내 중 마이크 입력 무시(`mic_guard_active()`). Pi 안내 서비스·`sound` 처리·대시보드는 D가 구현함 (`services/voice/f4_guide.py`). 위 [F4 절](#f4-발성-훈련-음성-안내-d-016) | D·C: MP3 문구 파일·트랙 번호 |
-| Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합. **2026-12-02 일부 구현 (팀장 요청)**: walk·stop만, `VOICE_COMMANDS_ENABLED` 기본 false (`services/voice/command_actions.py`, `controllers/voice_controller.py`). SOS·복약은 미연결. **"잘게" → 비전 취침 선언 연결 (2026-12-02 A, 취침 시간대 `SLEEP_HOURS` 안에서만, 낮 오인식 시 느린 낙상 놓침 방지)**. 음성 시작 보행도 ESP32 `mode`=walking이라 F7 무움직임 판정 멈춤 (코드 확인). 실제 바닥 보행에서 음성 시작·정지 확인, 거리 기반 자동 정지·재개는 미검증 ([기록](validation/2026-12-02-voice-command-actions-validation.md)) | A·C·D 협의 후 (전체 협의는 아직 안 됨, 기록 8절). 안전 명령은 맨 나중 |
+| Phase 7 | 명령 → 동작 연결 ("출발" → `walk`(`target_bpm`), "멈춰" → `stop`, SOS → `AlertReport("voice")`, 복약 → `confirm_voice()`), `main.py` 통합. **2026-12-02 일부 구현 (팀장 요청)**: walk·stop만, `VOICE_COMMANDS_ENABLED` 기본 false (`services/voice/command_actions.py`, `controllers/voice_controller.py`). SOS·복약은 미연결 (이후 SOS는 D-022, 복약은 D-025로 연결). **"잘게" → 비전 취침 선언 연결 (2026-12-02 A, 취침 시간대 `SLEEP_HOURS` 안에서만, 낮 오인식 시 느린 낙상 놓침 방지)**. 음성 시작 보행도 ESP32 `mode`=walking이라 F7 무움직임 판정 멈춤 (코드 확인). **2026-12-03 (B, D-024)**: 지켜보기(M5) 중 "출발"은 지켜보기를 끝내고 `nav_stop` 뒤 `walk` (이동 중 차단은 그대로). **2026-12-03 (B, D-025)**: "약 먹기 완료"·"약 먹기 완료요" → `confirm_voice()` (복약 대기 중만, 터치 그대로). 실제 바닥 보행에서 음성 시작·정지 확인, 거리 기반 자동 정지·재개는 미검증 ([기록](validation/2026-12-02-voice-command-actions-validation.md)) | A·C·D 협의 후 (전체 협의는 아직 안 됨, 기록 8절). 안전 명령은 맨 나중 |
 
 ### 음성 명령과 F4 측정의 정지 조건 (2026-11-30 C·D 협의, D-015)
 정지 조건은 **F4 dB 측정에만** 적용한다. 음성 명령 인식에는 적용하지 않는다.
@@ -233,7 +233,7 @@ F4 측정용 신호와 인식용 신호를 나눈다. 증폭·전처리는 인�
 | 정지 확인 방식 | status `mode=idle`이 실제 정지를 뜻하는지 확인하고 가능하면 idle 확인 우선 (안 되면 ack 뒤 대기) | Phase 3에서 검증 |
 | 음성 SOS ("도와줘") | 기존 `AlertReport("voice", ...)`를 쓴다 | 확정 (D) |
 | SOS 오인식 방지 | 10초 안에 **독립된** 발화 2회 인식 (같은 발화를 두 번 인식한 것은 세지 않음) | 제안 (D), 검증 후 결정 |
-| 음성 복약 확인 | D가 제공하는 `ctrl.medication.confirm_voice()`를 B가 호출한다 (확인 단어는 미정) | 확정 (D) |
+| 음성 복약 확인 | D가 제공하는 `ctrl.medication.confirm_voice()`를 B가 호출한다. 확인 단어 "약 먹기 완료"·"약 먹기 완료요" (D-025) | 확정 (D) → 구현 (B, 2026-12-03) |
 
 - 향후 검증: 보행 중(서보·발소리 소음) 명령 인식률과 오인식, 보행 중 "멈춰" 응답 시간.
 - 그대로 유지하는 원칙: 안전 관련 명령("도와줘", "멈춰")은 오인식·미인식을 충분히 검증하기 전까지 실제 로봇 동작과 연결하지 않는다 (D-014).

@@ -853,7 +853,7 @@ svg.ringsvg{width:60px;height:60px;flex:none}
         <div class="muted" id="voiceRecordNote" hidden style="margin-bottom:6px"></div>
         <ul><li>로봇 마이크가 길게 내는 "아~" 소리를 잡음으로 보고 줄여 버려서, 실기기 시험에서 목소리 크기를 믿을 수 있게 재지 못했어요 (D-016).</li>
           <li>그래서 지금은 안내만 하고, 재지 않은 값은 화면·기록에 보이지 않아요. 측정형은 지우지 않고 보관 중이라 마이크를 바꾸면 설정 한 줄로 되살릴 수 있어요.</li>
-          <li>음성 명령은 등록된 환자 목소리에만 반응해요 (인식 성공률 <b id="vId">-</b>).</li></ul>
+          <li>음성 명령은 누구 목소리인지 구분하지 않아요. 목소리 구분(화자 인식)은 개발 범위에서 뺐어요 (팀 결정 D-021).</li></ul>
       </details>
       <div class="impl" data-feature="voice"></div>
     </article>
@@ -898,7 +898,7 @@ svg.ringsvg{width:60px;height:60px;flex:none}
   <div class="demo-buttons">
     <button data-source="camera" data-conf="0.91"><b>🧍 낙상 감지</b><span>카메라가 넘어지는 동작 감지</span></button>
     <button data-source="touch"><b>🆘 터치 3초 신고</b><span>머리 터치 센서</span></button>
-    <button data-source="voice" data-conf="0.93"><b>🗣️ "도와줘"</b><span>등록된 목소리</span></button>
+    <button data-source="voice" data-conf="0.93"><b>🗣️ "도와줘"</b><span>10초 안에 두 번 말함</span></button>
     <button data-source="no_motion"><b>⏸️ 움직임 없음</b><span>오래 움직이지 않음</span></button>
     <button data-source="medication_missed"><b>💊 복약 미확인</b><span>30분 동안 확인 없음</span></button>
     <button data-source="test"><b>🧪 테스트 알람</b><span>소리·화면 점검용</span></button>
@@ -1385,8 +1385,6 @@ async function loadStats(){
   miniBars("wkMed", wk.med.map(x => ({v: x.ratio == null ? null : x.ratio / 100,
     title: x.ratio == null ? `${dlabel(x.day)} 복약 기록 없음` : `${dlabel(x.day)} 복용 확인 ${x.taken}/${x.scheduled} (${x.ratio}%)`})));
   $("walkToday").textContent = walk ? `${walk}회 · ${daily.walkMinutes[i]}분${has(daily.walkBpm[i]) ? ` · 평균 ${daily.walkBpm[i]}보/분` : ""}` : "기록 없음";
-  const rate = [...daily.speakerRate].reverse().find(has);
-  $("vId").textContent = has(rate) ? rate + "%" : "데이터 없음";
   renderVoice();
 }
 
