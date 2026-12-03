@@ -25,8 +25,9 @@
 - Pi가 명령을 처리하는 쪽: `nav_go`·`nav_stop`, `rhythm_start`·`rhythm_stop` (2026-12-02), 2초마다 `rpc claim_robot_commands`, 결과는 `robot_commands` 행 update (service_role).
   - 리듬: `rhythm_start` → ESP32 `walk`(bpm = 설정 `target_bpm`, 음성 "출발"과 같은 값), `rhythm_stop` → `stop`(이동도 멈춤). ESP32 ack로 `done`/`failed`(err), 3초 응답 없으면 `failed timeout`.
     시작 안 함: ESP32 끊김(`esp32`), 넘어짐(`tipped`), 이동·경보·복약·발성 안내·충전 중(`busy`), 목표 박자 모름(`no_bpm`). 대시보드는 `done`/`failed`까지 기다린다.
-  - F4 발성 안내: `voice_guide_start` → 안내를 시작하면 바로 `done` (안내 몇 분), `voice_guide_stop` → 멈춤. 못 하면 `failed`:
-    `no_sound`(Pi `.env` `F4_GUIDE_TRACK_*` MP3 번호 없음) / `esp32` / `busy`(대기·충전이 아님, 이동·지켜보기·이미 안내 중).
+  - F4 발성 안내: `voice_guide_start` → 첫 안내(MP3)를 ESP32가 받으면(`ack` ok) `done` (안내 몇 분), `voice_guide_stop` → 멈춤. 못 하면 `failed`:
+    `no_sound`(Pi `.env` `F4_GUIDE_TRACK_*` MP3 번호 없음) / `esp32` / `busy`(대기·충전이 아님, 이동·지켜보기·이미 안내 중) /
+    ESP32 거절 이유 그대로(예: `no mp3` = MP3 모듈 인식 안 됨) / `timeout`(첫 안내에 3초 안 응답 없음). 거절·timeout이면 안내도 멈춘다.
     안내 중에는 Pi가 status `mode`를 `voice`로 보낸다 (ESP32 대기·충전일 때만, 대시보드 "발성 훈련 안내 중").
 
 settings 형식 (Pi `fetch_settings()` 반환):
