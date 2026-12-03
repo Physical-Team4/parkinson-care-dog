@@ -1,5 +1,11 @@
 # 대시보드 수정 진행 기록 (담당: D 신효섭)
 
+# 2026-12-02 대시보드 화면 개편 (멘토링 피드백)
+
+- 관제 센터(로봇 상태·알람) / 돌봄·재활 기능 두 화면, 관제 센터 테마, 실시간 상태 어휘, 명령 기록, 기능 구현 단계, 시연 데이터 구분. 리포트·설정 같은 테마.
+- API·DB·Pi·ESP32 변경 없음. 자세한 내용: [redesign/](redesign/) (분석·레퍼런스·계획·진행·테스트·변경·연동 가이드).
+- **테스트**: ✅ node 40, unittest 17, 브라우저 Mock 시나리오 20개, 반응형. 🤖 Supabase·실기기 화면은 통합 테스트 때 ([redesign/INTEGRATION_GUIDE.md](redesign/INTEGRATION_GUIDE.md)).
+
 # 2026-12-01 MechDog 배터리 "측정 불가" 표시
 
 - **실기기 관찰 (COM10 보드)**: 11-30 업로드 후 status가 계속 `dog_battery_mv` 12660, `mode` `charging`, `dog_battery_pct` null. 전원 스위치를 켜도, 재시작해도 같음.

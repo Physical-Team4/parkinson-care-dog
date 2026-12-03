@@ -1,0 +1,65 @@
+/* 주간 리포트·설정 공통 테마 — 메인 대시보드(index.html)의 "관제 센터 테마"와 같은 색·모양 (2026-12-02)
+   짙은 남색 바탕 + 밝은 유리 프레임 + 연한 회청색 패널. 밝은 프레임이 기준이라 다크 모드에서도 같은 색.
+   외부 파일·글꼴 없이 동작 (라즈베리파이 오프라인). 각 페이지 <style> 뒤에 불러와서 덮어쓴다. */
+:root{
+  --bg:#13233a; --panel:#ffffff; --panel-2:#f3f6fb; --ink:#18212f; --ink-2:#3d4a5c; --muted:#6b778a;
+  --line:#dde4ef; --brand:#4f46e5; --brand-soft:#eef0ff; --ok:#16a34a; --ok-soft:#e8f7ee;
+  --crit:#dc2626; --crit-soft:#fdecec; --warn:#d97706; --warn-soft:#fff4e0; --bar:#3b82f6;
+  --pane:#eaeef6; --pane-line:#d9e0ec; --glass:rgba(229,234,244,.94); color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#13233a; --panel:#ffffff; --panel-2:#f3f6fb; --ink:#18212f; --ink-2:#3d4a5c; --muted:#6b778a;
+    --line:#dde4ef; --brand:#4f46e5; --brand-soft:#eef0ff; --ok:#16a34a; --ok-soft:#e8f7ee;
+    --crit:#dc2626; --crit-soft:#fdecec; --warn:#d97706; --warn-soft:#fff4e0; --bar:#3b82f6; color-scheme:light;
+  }
+}
+body{background:radial-gradient(1200px 600px at 20% -10%,#1f3a5f,transparent),linear-gradient(180deg,#14263f,#0e1b2e 60%,#0c1726);
+  min-height:100vh;padding:18px 0 28px;font-size:15.5px}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* 맨 위 제목 (메인과 같음) */
+.page-title{max-width:1000px;margin:0 auto 12px;padding:0 20px;display:flex;align-items:center;gap:12px;color:#eaf0fb}
+.page-title .logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#6366f1,#4338ca);display:grid;place-items:center;font-size:24px;
+  box-shadow:0 6px 18px rgba(79,70,229,.45);flex:none}
+.page-title h1{font-size:22px;color:#fff;margin:0;letter-spacing:-.01em}
+.page-title .tagline{color:#a7b6cf;font-size:14px}
+
+/* 유리 프레임 */
+.wrap{max-width:1000px;background:var(--glass);border:1px solid rgba(255,255,255,.55);border-radius:26px;padding:12px 14px 16px;gap:12px;
+  box-shadow:0 30px 60px rgba(3,10,25,.45),inset 0 1px 0 rgba(255,255,255,.7)}
+
+/* 메뉴 (메인과 같음) */
+.navbar{display:flex;gap:8px;align-items:center;background:var(--pane);border:1px solid var(--pane-line);border-radius:18px;padding:8px 10px;overflow-x:auto}
+.navlogo{font-size:22px;font-weight:900;font-style:italic;letter-spacing:.06em;color:#3730a3;padding:0 10px 0 6px;white-space:nowrap}
+.navbar .tab{display:inline-flex;align-items:center;gap:7px;text-decoration:none;color:var(--ink);border:1px solid transparent;border-radius:12px;
+  padding:9px 14px;font-size:14.5px;font-weight:600;min-height:42px;white-space:nowrap}
+.navbar .tab svg.i{color:var(--brand)}
+.navbar .tab:hover{background:var(--panel);border-color:var(--pane-line)}
+.navbar .tab.on{background:var(--panel);border-color:var(--pane-line);box-shadow:0 2px 8px rgba(30,41,59,.08);color:var(--brand)}
+
+/* 페이지 머리 + 패널 */
+header{background:var(--pane);border:1px solid var(--pane-line);border-radius:18px;padding:14px 16px}
+header h1{font-size:21px;font-weight:700}
+.card{background:var(--pane);border:1px solid var(--pane-line);border-radius:18px;box-shadow:none}
+.card h2{font-weight:700}
+.fid{color:var(--brand)}
+input[type=text],input[type=time],input[type=number]{background:var(--panel);border-color:var(--pane-line)}
+.kpi,.tile,.stat,.note,.notes li{background:var(--panel)}
+.tablewrap{background:var(--panel);border:1px solid var(--pane-line);border-radius:12px;padding:0 8px}
+button{background:var(--panel);border-color:var(--pane-line)}
+.primary{background:var(--brand);border-color:var(--brand)}
+.danger{background:var(--crit);border-color:var(--crit)}
+.save{background:var(--panel);border-color:var(--pane-line);border-radius:16px}
+.chip{border-color:var(--brand);color:var(--brand)}
+footer{color:var(--muted)}
+
+@media (max-width:520px){ .page-title{padding:0 12px} .wrap{border-radius:20px;padding:10px} }
+
+/* 인쇄(주간 리포트 PDF)는 흰 종이 그대로 */
+@media print{
+  body{background:#fff;padding:0}
+  .page-title,.navbar{display:none!important}
+  .wrap{background:none;border:0;box-shadow:none;padding:0;max-width:none}
+  header,.card{background:#fff;border-color:#ccc}
+}

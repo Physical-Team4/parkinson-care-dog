@@ -349,3 +349,140 @@ export function fmtDuration(msv){
   return `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분`;
 }
 export const fmtAge = s => s == null ? "-" : s < 2 ? "방금" : s < 60 ? `${Math.round(s)}초 전` : s < 3600 ? `${Math.round(s / 60)}분 전` : `${Math.round(s / 3600)}시간 전`;
+
+// ── 실시간 모니터링 어휘 (2026-12-01 대시보드 개편, redesign/DASHBOARD_REDESIGN_PLAN.md) ──
+// 연결: 연결됨 / 응답 지연 / 연결 끊김 / 신호 없음(받은 적 없음) / 확인 불가(대시보드 인터넷 끊김)
+// 데이터: 데이터 수신 중 / 수신 지연 / 데이터 수신 불가 / 확인 불가
+// 동작: 작동 중 / 대기 중 / 충전 중 / 오류 발생 / 알 수 없음
+// 받지 못한 값을 정상처럼 보이지 않게: 끊기면 동작·센서는 "알 수 없음"으로만 표시한다.
+
+/** robotView 결과 → 연결 상태 한 줄. state: ok | warn | off | never | unknown */
+export function linkView(view){
+  if (view.online === null) return {state: "unknown", label: "확인 불가", data: "확인 불가", detail: "대시보드 인터넷 끊김"};
+  if (!view.status) return {state: "never", label: "신호 없음", data: "데이터 수신 불가", detail: "로봇 신호를 받은 적 없음"};
+  if (view.link === "offline") return {state: "off", label: "연결 끊김", data: "데이터 수신 불가", detail: `${LIMITS.OFFLINE_AFTER_S}초 넘게 신호 없음`};
+  if (view.delayed) return {state: "warn", label: "응답 지연", data: "수신 지연", detail: `신호 ${Math.round(view.age_seconds)}초 지연`};
+  return {state: "ok", label: "연결됨", data: "데이터 수신 중", detail: "2초마다 상태 수신"};
+}
+
+const ACTIVE_MODES = ["walking", "paused", "medication", "alarm", "voice", "approaching", "navigating"];
+/** 로봇이 지금 무엇을 하는지. state: active | idle | charging | error | unknown */
+export function activityView(view){
+  const s = view.status;
+  if (!s) return {state: "unknown", label: "알 수 없음", detail: "로봇 신호 없음"};
+  if (view.online !== true) return {state: "unknown", label: "알 수 없음", detail: view.online === null ? "대시보드 인터넷 끊김" : "연결이 끊겨 지금 동작을 몰라요"};
+  if (s.esp32_ok === false) return {state: "error", label: "오류 발생", detail: "MechDog 몸(ESP32) 응답 없음"};
+  if (s.robot_tipped === true) return {state: "error", label: "오류 발생", detail: "로봇이 넘어짐"};
+  if (s.mode === "idle") return {state: "idle", label: "대기 중", detail: "명령을 기다리는 중"};
+  if (s.mode === "charging") return {state: "charging", label: "충전 중", detail: "외부 전원 감지"};
+  if (ACTIVE_MODES.includes(s.mode)) return {state: "active", label: "작동 중", detail: MODE_LABEL[s.mode]};
+  return {state: "unknown", label: "알 수 없음", detail: s.mode ? `처음 보는 모드 "${s.mode}"` : "모드 데이터 없음"};
+}
+
+/**
+ * 센서·장치별 상태. robot_status에 있는 값만 판단하고, 보고 필드가 없는 장치는 "상태 보고 없음"으로 둔다 (추측 금지).
+ * state: ok | warn | crit | off | none | unknown
+ */
+export function sensorRows(view){
+  const s = view.status, fresh = !!s && view.online === true;
+  const unk = view.online === null ? "확인 불가" : "알 수 없음 (연결 끊김)";
+  const esp = fresh && s.esp32_ok === true;
+  const row = (key, name, state, text) => ({key, name, state, text});
+  const noReport = (key, name) => row(key, name, "none", "상태 보고 없음");
+  if (!s) return [
+    row("esp32", "MechDog 몸 (ESP32)", "none", "신호 없음"), row("imu", "기울기 센서 (IMU)", "none", "신호 없음"),
+    row("tof", "뒤 거리 센서 (ToF)", "none", "신호 없음"), row("laser", "레이저", "none", "신호 없음"),
+    row("temp", "라즈베리파이 온도", "none", "신호 없음"), noReport("camera", "카메라 (낙상 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
+  ];
+  if (!fresh) return ["esp32:MechDog 몸 (ESP32)", "imu:기울기 센서 (IMU)", "tof:뒤 거리 센서 (ToF)", "laser:레이저", "temp:라즈베리파이 온도"]
+    .map(t => { const [k, n] = t.split(":"); return row(k, n, "unknown", unk); })
+    .concat([noReport("camera", "카메라 (낙상 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)")]);
+  const walking = s.mode === "walking" || s.mode === "paused";
+  return [
+    row("esp32", "MechDog 몸 (ESP32)", s.esp32_ok ? "ok" : "crit", s.esp32_ok ? "응답 중" : "응답 없음"),
+    row("imu", "기울기 센서 (IMU)", !esp ? "unknown" : s.robot_tipped === true ? "crit" : s.robot_tipped === false ? "ok" : "none",
+        !esp ? "알 수 없음" : s.robot_tipped === true ? "넘어짐 감지" : s.robot_tipped === false ? "정상 자세" : "데이터 없음 (IMU 못 씀)"),
+    row("tof", "뒤 거리 센서 (ToF)", !esp ? "unknown" : has(s.follow_distance_cm) ? "ok" : "none",
+        !esp ? "알 수 없음" : has(s.follow_distance_cm) ? `${Math.round(s.follow_distance_cm)}cm 측정 중` : walking ? "값 없음 (사람 안 보임·센서 없음)" : "보행 중에만 측정"),
+    row("laser", "레이저", !esp ? "unknown" : s.laser_on === true ? "ok" : s.laser_on === false ? "off" : "none",
+        !esp ? "알 수 없음" : s.laser_on === true ? "켜짐 (바닥 박자)" : s.laser_on === false ? "꺼짐" : "데이터 없음"),
+    row("temp", "라즈베리파이 온도", !has(s.pi_temp_c) ? "none" : s.pi_temp_c >= 80 ? "crit" : s.pi_temp_c >= 75 ? "warn" : "ok",
+        has(s.pi_temp_c) ? `${Math.round(s.pi_temp_c)}°C${s.pi_temp_c >= 75 ? " 과열 주의" : ""}` : "데이터 없음"),
+    noReport("camera", "카메라 (낙상 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
+  ];
+}
+
+/** 오늘 복약 줄(medicationToday) → 진행 요약. 꺼진 알림은 빼고 센다. 기록 없는 줄을 복용으로 세지 않는다 */
+export function medProgress(rows){
+  const on = (rows || []).filter(r => r.enabled);
+  const n = st => on.filter(r => r.status === st).length;
+  return {total: on.length, confirmed: n("confirmed"), missed: n("missed"), pending: n("pending"), upcoming: n("upcoming"), nolog: n("nolog")};
+}
+
+/** 지금 알리는 중인 복약, 없으면 오늘 남은 첫 복약. 반환 {kind: "now"|"next"|"done"|"none", time, name, minutes} */
+export function nextDose(rows, now = new Date()){
+  const on = (rows || []).filter(r => r.enabled);
+  if (!on.length) return {kind: "none"};
+  const pend = on.find(r => r.status === "pending");
+  if (pend) return {kind: "now", time: pend.time, name: pend.name, minutes: 0};
+  const up = on.find(r => r.status === "upcoming");
+  if (!up) return {kind: "done"};
+  const [h, m] = up.time.split(":").map(Number);
+  const due = new Date(now); due.setHours(h, m, 0, 0);
+  return {kind: "next", time: up.time, name: up.name, minutes: Math.max(0, Math.round((due - now) / 60000))};
+}
+export const fmtIn = min => min < 1 ? "곧" : min < 60 ? `${min}분 뒤` : `${Math.floor(min / 60)}시간${min % 60 ? ` ${min % 60}분` : ""} 뒤`;
+
+/**
+ * 기능별 구현·검증 상태 (화면의 "구현 상태" 표시의 단일 기준). 완성되지 않은 것을 완성처럼 보이지 않게.
+ * level: verified (실기기 확인) | built (구현, 실기기 통합 확인 전) | partial (일부만) | pending (팀 결정·연동 대기)
+ * 근거 문서를 바꾸면 여기도 고친다.
+ */
+export const FEATURES = {
+  fall:     {name: "낙상 감지", level: "built",    note: "Pi 비전 구현 · 대시보드 연동 실기기 확인 전",
+             ref: "docs/features.md F6·F7"},
+  sos:      {name: "위급 신고", level: "partial",  note: "터치 3초 실기기 확인 (11/29) · \"도와줘\" 두 번(D-022) 구현, 실기기 확인 전",
+             ref: "docs/validation/2026-11-29-t4-t8-integration-validation.md T6"},
+  med:      {name: "복약 알림", level: "verified", note: "알림 → 터치 확인 실기기 확인 (11/29)",
+             ref: "docs/validation/2026-11-29-t4-t8-integration-validation.md T5"},
+  rhythm:   {name: "리듬 보행 · 레이저", level: "built", note: "화면 버튼(robot_commands)·음성 \"출발\" 연결 · 실기기 확인 전",
+             ref: "docs/features.md F3, D-023"},
+  voice:    {name: "발성 훈련 안내", level: "pending", note: "원격 시작·멈춤 연결 · 안내 MP3 파일·번호 팀 확정 전",
+             ref: "docs/decisions.md D-016"},
+  obstacle: {name: "로봇 방으로 보내기", level: "built", note: "마커 길찾기·장애물 비켜 가기·방으로 보내기(M6) 구현 · 실기기 확인 전",
+             ref: "docs/navigation.md, D-019"},
+};
+export const FEATURE_LEVEL = {
+  verified: ["✓", "실기기 확인"], built: ["◐", "구현 · 실기기 확인 전"], partial: ["◐", "일부 실기기 확인"], pending: ["○", "팀 확정 대기"],
+};
+
+// ── 오늘 하루 타임라인 (0~24시): 오늘 발생한 알람 + 오늘 복약 일정. 기록에 있는 것만 점으로 찍는다 ──
+const dayFrac = d => (d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60) / 1440;
+export function timelineItems(events, medRows, now = new Date()){
+  const items = [];
+  for (const e of events || []){
+    const d = new Date(e.created_at);
+    if (!sameLocalDay(d, now)) continue;
+    const k = kind(e.source);
+    items.push({type: "alert", frac: dayFrac(d), level: e.level, icon: k.icon, source: e.source, open: e.status === "new",
+                label: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} ${k.name}`});
+  }
+  for (const r of medRows || []){
+    if (!r.enabled) continue;
+    const [h, m] = r.time.split(":").map(Number);
+    items.push({type: "dose", frac: (h * 60 + m) / 1440, status: r.status, label: `${r.time} ${r.name || "복약"} · ${(DOSE_STATUS[r.status] || ["", r.status])[1]}`});
+  }
+  return {items: items.sort((a, b) => a.frac - b.frac), now: dayFrac(now)};
+}
+
+/** 7일 막대: 보행 횟수, 복약 확인 비율. 복약 기록이 없는 날은 0%가 아니라 null (기록 없음) */
+export function weekBars(daily){
+  if (!daily) return {walk: [], med: []};
+  return {
+    walk: daily.days.map((d, i) => ({day: d, v: daily.walkSessions[i] ?? 0})),
+    med: daily.days.map((d, i) => {
+      const sch = daily.dosesScheduled[i] ?? 0, tk = daily.dosesTaken[i] ?? 0;
+      return {day: d, taken: tk, scheduled: sch, ratio: sch > 0 ? Math.round(tk / sch * 100) : null};
+    }),
+  };
+}
