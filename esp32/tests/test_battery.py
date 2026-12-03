@@ -105,7 +105,9 @@ def test_read_failure_gives_none_not_old_value(monkeypatch):
 
 
 def test_external_power_flag_is_stable(monkeypatch):
-    """충전기·외부 전원 판정도 중앙값: 한 번 튄 값으로 '충전 중'이 깜빡이지 않음 (2026-11-28 '충전기 없이 charging')."""
+    """충전기·외부 전원 판정도 중앙값: 한 번 튄 값으로 '충전 중'이 깜빡이지 않음 (2026-11-28 '충전기 없이 charging').
+    충전 추정을 켰을 때(DOG_BATTERY_CHARGE_DETECT True)의 동작."""
+    monkeypatch.setattr(config, "DOG_BATTERY_CHARGE_DETECT", True)
     fw(monkeypatch, [8300, 8300, 9100, 8300, 8300] + [9500] * 30 + [8300] * 30)
     b = bat.Battery()
     flags = [b.external_power(i * READ) for i in range(5)]
@@ -131,10 +133,34 @@ def test_saturated_reading_is_unmeasurable_not_charging(monkeypatch):
 
 def test_saturation_check_can_be_turned_off(monkeypatch):
     monkeypatch.setattr(config, "DOG_BATTERY_SATURATED_MV", None)
+    monkeypatch.setattr(config, "DOG_BATTERY_CHARGE_DETECT", True)
     fw(monkeypatch, [12660] * 3)
     b = bat.Battery()
     assert b.saturated(0) is False
     assert b.external_power(0) is True                    # 예전 판정 (외부 전원)
+
+
+def test_saturation_value_differs_by_board(monkeypatch):
+    """2026-12-03 보고: 충전기 없이 12600 고정 → 예전 기준(12660)에 안 걸려 '충전 중'으로 보였음.
+    보드마다 포화값이 달라도(12600·12660) 측정 불가, 충전 아님."""
+    for v in (12600, 12660):
+        fw(monkeypatch, [v] * 5)
+        logs = []
+        b = bat.Battery(logs.append)
+        assert b.pct(0) is None
+        assert b.saturated(0) is True
+        assert b.external_power(0) is False
+        assert len(logs) == 1 and "unmeasurable" in logs[0]
+
+
+def test_charge_detect_off_by_default_means_unmeasurable(monkeypatch):
+    """충전 추정을 끈 기본값: LiPo 범위를 넘는 값(예: 9500)은 충전이 아니라 측정 불가."""
+    assert config.DOG_BATTERY_CHARGE_DETECT is False
+    fw(monkeypatch, [9500] * 5)
+    b = bat.Battery()
+    assert b.pct(0) is None
+    assert b.saturated(0) is True
+    assert b.external_power(0) is False
 
 
 def test_no_firmware_module(monkeypatch):

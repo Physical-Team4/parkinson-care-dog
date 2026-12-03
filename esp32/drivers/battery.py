@@ -15,6 +15,9 @@
 # 측정 불가 (2026-12-01, D): 중앙값이 DOG_BATTERY_SATURATED_MV 이상이면 측정 회로(ADC)가 최댓값에 걸린 것.
 #   실제 전압을 모르므로 %는 None, external_power()도 False ("충전 중"으로 단정하지 않음).
 #   대시보드는 ESP32 응답 중 + 잔량 없음 + 충전 아님을 "측정 불가"로 표시 (dashboard/static/js/model.js connectionRows).
+# 충전 추정 끔 (2026-12-03, D): 12600 고정 보드가 SATURATED(12660)에 안 걸려 "충전 중"으로 보임.
+#   포화 기준을 12000으로 낮추고, 전압으로 충전을 추정하는 판정은 DOG_BATTERY_CHARGE_DETECT(기본 False)로 끔
+#   → LiPo 범위(8.9V)를 넘는 값은 모두 "측정 불가". 충전기 실측 기준이 생기면 다시 켠다.
 import utime
 
 import config
@@ -74,14 +77,23 @@ class Battery:
         return median([v for (_, v) in self._samples])
 
     def saturated(self, now):
-        """측정 회로가 최댓값에 걸려 전압을 잴 수 없으면 True (중앙값 >= DOG_BATTERY_SATURATED_MV)."""
+        """전압을 잴 수 없으면 True: 중앙값 >= DOG_BATTERY_SATURATED_MV (측정 회로 포화),
+        또는 충전 감지를 끈 상태(DOG_BATTERY_CHARGE_DETECT False)에서 LiPo 범위(DOG_BATTERY_MAX_VALID_MV)를 넘을 때."""
         mv = self.mv(now)
+        if mv is None:
+            return False
         sat = getattr(config, "DOG_BATTERY_SATURATED_MV", None)
-        return mv is not None and sat is not None and mv >= sat
+        if sat is not None and mv >= sat:
+            return True
+        max_valid = config.DOG_BATTERY_MAX_VALID_MV
+        return not getattr(config, "DOG_BATTERY_CHARGE_DETECT", False) and max_valid is not None and mv > max_valid
 
     def external_power(self, now):
         """충전기 등 외부 전원이 꽂혀 있으면 True (DOG_BATTERY_MAX_VALID_MV < 중앙값 전압, 측정 불가 값은 제외).
-        ESP32에는 충전 신호선이 없어 전압으로만 추정한다 → 만충 LiPo(8.4V)와 충전 중(8.4V)은 구분 못 함."""
+        ESP32에는 충전 신호선이 없어 전압으로만 추정한다 → 만충 LiPo(8.4V)와 충전 중(8.4V)은 구분 못 함.
+        DOG_BATTERY_CHARGE_DETECT가 False면 항상 False (실기기에서 추정이 맞지 않음, config.py)."""
+        if not getattr(config, "DOG_BATTERY_CHARGE_DETECT", False):
+            return False
         mv = self.mv(now)
         max_valid = config.DOG_BATTERY_MAX_VALID_MV
         return mv is not None and max_valid is not None and mv > max_valid and not self.saturated(now)
@@ -102,7 +114,7 @@ class Battery:
         elif config.DOG_BATTERY_EMPTY_MV is None or config.DOG_BATTERY_FULL_MV is None:
             reason = "DOG_BATTERY_*_MV None"
         elif self.saturated(now):
-            reason = "unmeasurable: ADC saturated " + str(mv) + "mV >= DOG_BATTERY_SATURATED_MV"
+            reason = "unmeasurable: " + str(mv) + "mV (ADC saturated or out of 2S LiPo range)"
         elif raw is None:
             reason = "external power? " + str(mv) + "mV > DOG_BATTERY_MAX_VALID_MV"
         if reason != self._warned:
