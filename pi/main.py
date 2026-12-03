@@ -129,7 +129,7 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
                     nav.on_ack(msg, time.monotonic())
                 if rhythm is not None and msg.get("t") == sm.ACK:   # 대시보드 보행 시작·정지 응답 (A)
                     rhythm.on_ack(msg)
-                if guide is not None and msg.get("t") == sm.ACK:    # F4 안내 sound 거절 → 안내 멈춤
+                if guide is not None and msg.get("t") == sm.ACK:    # F4 첫 안내 응답 → 시작 done/failed, 거절 → 멈춤
                     guide.on_ack(msg)
             if vision is not None:   # F6·F7 판정(알람은 대기열) + 자세 Broadcast 0.4초 (A)
                 vision.tick(time.monotonic(), ctrl.esp32_mode(), ctrl.esp32_ok())

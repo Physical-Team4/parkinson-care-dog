@@ -70,6 +70,7 @@ class F4GuideSession:
         self._next_at: float | None = None
         self._guard_until = 0.0
         self._ids: set[int] = set()
+        self.first_sound_id: int | None = None   # 이번 세션 첫 안내 sound의 msg id (시작 결과를 ESP32 ack로 정할 때 씀)
 
     @property
     def active(self) -> bool:
@@ -103,6 +104,7 @@ class F4GuideSession:
         self._steps = self._plan()
         self.state, self.rep, self.reason = START, 0, None
         self._ids.clear()
+        self.first_sound_id = None
         self._next_at = now
         self.tick(now)
         return None
@@ -126,6 +128,8 @@ class F4GuideSession:
             if track is not None:
                 msg_id = self._next_id()
                 self._ids.add(msg_id)
+                if self.first_sound_id is None:
+                    self.first_sound_id = msg_id
                 self._send(sm.sound(track, msg_id))
                 self._guard_until = max(self._guard_until, now + self.cfg.prompt_s + self.cfg.mic_guard_tail_s)
             self._next_at = self._next_at + wait_s
