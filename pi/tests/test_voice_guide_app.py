@@ -36,9 +36,16 @@ def start(g, worker, remote, mode="idle"):
     worker.step()
 
 
+def first_sound_id(link):
+    return next(m["id"] for m in (sm.decode(x) for x in link.sent) if m["t"] == "sound")
+
+
 def test_start_plays_guide_and_command_done():
     g, worker, remote, link, _ = make()
     start(g, worker, remote)
+    assert remote.commands[0]["status"] != "done" and g.active   # 첫 안내 ack 전에는 결과를 정하지 않음
+    g.on_ack({"t": "ack", "id": first_sound_id(link), "ok": True})
+    worker.step()
     assert remote.commands[0]["status"] == "done" and g.active
     assert sounds(link) == [31]                               # 시작 안내
     assert g.mode_override() == "voice"
@@ -55,6 +62,47 @@ def test_no_mp3_numbers_fails_with_no_sound():
     start(g, worker, remote)
     assert (remote.commands[0]["status"], remote.commands[0]["error"]) == ("failed", "no_sound")
     assert link.sent == []
+
+
+def test_first_sound_rejected_fails_command_and_stops_guide():
+    g, worker, remote, link, _ = make()
+    start(g, worker, remote)
+    g.on_ack({"t": "ack", "id": first_sound_id(link), "ok": False, "err": "no mp3"})   # MP3 모듈 인식 안 됨 (실기기 12-03)
+    worker.step()
+    assert (remote.commands[0]["status"], remote.commands[0]["error"]) == ("failed", "no mp3")
+    assert not g.active and g.idle and g.mode_override() is None
+
+
+def test_first_sound_no_ack_times_out():
+    g, worker, remote, link, _ = make()
+    start(g, worker, remote)
+    g.tick(3.0, True, "idle")                                 # 3초까지는 기다림
+    worker.step()
+    assert remote.commands[0]["status"] != "failed" and g.active
+    g.tick(3.1, True, "idle")
+    worker.step()
+    assert (remote.commands[0]["status"], remote.commands[0]["error"]) == ("failed", "timeout")
+    assert not g.active and g.idle
+    g.on_ack({"t": "ack", "id": first_sound_id(link), "ok": True})   # 늦게 온 ack는 결과를 바꾸지 않음
+    worker.step()
+    assert remote.commands[0]["status"] == "failed"
+
+
+def test_other_ack_ignored_and_start_while_waiting_is_busy():
+    g, worker, remote, link, _ = make()
+    start(g, worker, remote)
+    mid = first_sound_id(link)
+    g.on_ack({"t": "ack", "id": mid + 100, "ok": False, "err": "busy"})   # 다른 명령의 ack
+    worker.step()
+    assert remote.commands[0]["status"] != "failed" and g.active and not g.idle
+    remote.add_command("voice_guide_start")
+    worker.step()
+    g.tick(0.5, True, "idle")
+    worker.step()
+    assert remote.commands[1]["error"] == "busy"
+    g.on_ack({"t": "ack", "id": mid, "ok": True})
+    worker.step()
+    assert remote.commands[0]["status"] == "done"
 
 
 def test_blocked_when_busy_or_esp32_off():
