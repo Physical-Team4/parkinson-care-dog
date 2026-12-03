@@ -4,6 +4,7 @@
 """
 import dataclasses
 import time
+from datetime import datetime
 
 import numpy as np
 import pytest
@@ -16,6 +17,9 @@ from pi.app.services.voice.command_actions import VoiceAction, VoiceCommandActio
 from pi.app.services.voice.commands import CommandEvent, CommandRecognizer
 from pi.app.services.voice.vad import SpeechSegmenter
 from pi.app.views import serial_messages as sm
+from pi.tests.test_esp32_sync import KST, logs, make_med
+from pi.tests.test_nav_app import OK as NAV_OK
+from pi.tests.test_watch import arrive, make_nav
 
 
 def ev(command, word):
@@ -96,6 +100,7 @@ def make_controller(texts, bpm=100):
     ("출발", [VoiceAction("walk", "출발", 100)]),
     ("멈춰 주세요.", [VoiceAction("stop", "멈춰 주세요")]),
     ("잘게", []),
+    ("약 먹기 완료요.", [VoiceAction("med", "약 먹기 완료요")]),   # 복약 대기 여부는 main이 확인
     ("출발 하지 마", []),        # 발화 전체 일치만 명령 (Phase 5 규칙 그대로)
     ("", []),                     # STT 실패·빈 결과 → 아무것도 안 보냄
 ])
@@ -260,3 +265,90 @@ def test_send_voice_actions_sos_submits_voice_alert_and_cue_goes_to_esp32():
     assert n == 2
     assert [sm.decode(x)["t"] for x in link.sent] == ["cue"]
     assert ops[0].payload["p_source"] == "voice" and ops[0].payload["p_detail"] == {"word": "도와줘"}
+
+
+# ── 지켜보기(M5) 중 음성 "출발" (D-024): 보행 조건 확인 → 지켜보기 종료 → nav_stop → walk ──
+def test_voice_walk_while_watching_ends_watch_then_walks():
+    nav, remote, link = make_nav()
+    arrive(nav, remote)
+    nav.tick(0.4, NAV_OK, [], 0, [0.1])               # 사람 쪽으로 도는 중
+    before = len(link.sent)
+    n = pi_main.send_voice_actions(QueueOnly([VoiceAction("walk", "출발", 50)]), link, lambda: 900, nav=nav)
+    assert n == 1 and not nav.watching
+    assert [m["t"] for m in map(sm.decode, link.sent[before:])] == ["nav_stop", "walk"]
+
+
+def test_voice_walk_while_watching_keeps_watch_when_esp32_disconnected():
+    nav, remote, link = make_nav()
+    arrive(nav, remote)
+    link.connected = False
+    before = len(link.sent)
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("walk", "출발", 50)]), link, lambda: 1, nav=nav) == 0
+    assert nav.watching and len(link.sent) == before
+
+
+def test_voice_walk_still_blocked_while_navigating():
+    nav, remote, link = make_nav()
+    remote.add_command("nav_go", "goal")
+    nav.worker.step()
+    nav.tick(0.0, NAV_OK, [], 0)
+    assert nav.active
+    before = len(link.sent)
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("walk", "출발", 50)]), link, lambda: 1, nav=nav) == 0
+    assert nav.active and len(link.sent) == before
+
+
+def test_voice_stop_while_watching_ends_watch_and_sends_stop():
+    nav, remote, link = make_nav()
+    arrive(nav, remote)
+    before = len(link.sent)
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("stop", "멈춰")]), link, lambda: 901, nav=nav) == 1
+    assert not nav.watching and sm.decode(link.sent[before:][-1])["t"] == "stop"
+
+
+# ── 음성 복약 확인 "약 먹기 완료"·"약 먹기 완료요" (D-025): 복약 대기 중일 때만, 터치와 중복 확인 없음 ──
+def test_med_command_becomes_med_action():
+    acts = VoiceCommandActions(lambda: 100)
+    assert acts.action_for(ev("med", "약 먹기 완료")) == VoiceAction("med", "약 먹기 완료")
+    assert acts.ignored == {}
+
+
+def test_voice_med_confirms_pending_dose_with_voice_method_and_med_ack():
+    med, remote, med_sent, _ = make_med(datetime(2026, 11, 27, 8, 2, tzinfo=KST))
+    med.handle({"t": "med_due", "due": "08:00"})
+    link = mock.MockEsp32Link()
+    n = pi_main.send_voice_actions(QueueOnly([VoiceAction("med", "약 먹기 완료")]), link, lambda: 1, medication=med)
+    assert n == 1
+    assert logs(remote)[-1] == ("upsert", "2026-11-27T08:00:00+09:00", "confirmed")
+    assert remote.executed[-1].payload["method"] == "voice"
+    assert sm.decode(med_sent[-1]) == {"t": "med_ack", "id": 7, "due": "08:00"}
+    assert link.sent == []                                      # med는 to_line으로 보내지 않음 (med_ack만)
+    # 같은 복약에 또 말하면 이미 확인됨 → 아무것도 안 함
+    k = len(remote.executed)
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("med", "약 먹기 완료요")]), link, lambda: 2,
+                                      medication=med) == 0
+    assert len(remote.executed) == k
+
+
+def test_voice_med_without_pending_dose_does_nothing():
+    med, remote, med_sent, _ = make_med(datetime(2026, 11, 27, 8, 2, tzinfo=KST))
+    link = mock.MockEsp32Link()
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("med", "약 먹기 완료")]), link, lambda: 1,
+                                      medication=med) == 0
+    assert med_sent == [] and link.sent == [] and remote.executed == []
+
+
+def test_voice_med_after_touch_confirm_is_ignored():
+    med, remote, med_sent, _ = make_med(datetime(2026, 11, 27, 8, 2, tzinfo=KST))
+    med.handle({"t": "med_due", "due": "08:00"})
+    med.handle({"t": "med_ok", "due": "08:00", "method": "touch"})      # 터치로 먼저 확인 (기존 방식 그대로)
+    k = len(remote.executed)
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("med", "약 먹기 완료")]), mock.MockEsp32Link(),
+                                      lambda: 1, medication=med) == 0
+    assert len(remote.executed) == k and med_sent == []
+    assert [op.payload.get("method") for op in remote.executed if op.payload.get("status") == "confirmed"] == ["touch"]
+
+
+def test_voice_med_without_medication_link_is_skipped():
+    assert pi_main.send_voice_actions(QueueOnly([VoiceAction("med", "약 먹기 완료")]), mock.MockEsp32Link(),
+                                      lambda: 1) == 0

@@ -100,7 +100,7 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
     try:
         while max_seconds is None or time.monotonic() - started < max_seconds:
             if voice is not None:   # 음성 walk·stop: 네트워크 작업보다 먼저 보낸다 (B, Phase 7 일부). 잘게 → 비전
-                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav, guide, ctrl.sync.submit)
+                send_voice_actions(voice, esp32, ctrl.next_id, vision, nav, guide, ctrl.sync.submit, ctrl.medication)
             now = time.monotonic()
             if now - last_power >= settings.power_check_interval_s:
                 last_power = now
@@ -141,7 +141,6 @@ def run(settings: Settings, max_seconds: float | None = None) -> None:
             if rhythm is not None and not rhythm.idle:   # 대시보드 보행 시작·정지 (A)
                 now2 = time.monotonic()
                 rhythm.tick(now2, robot_view(ctrl, pi_power, vision, now2), nav is not None and nav.active)
-            # TODO(B): 음성 복약 확인 (ctrl.medication + sm.med_ack), "도와줘" 연결은 담당자 협의 후
     finally:
         if nav is not None:
             nav.close()             # 이동 중이면 nav_stop + 결과 app_stopped
@@ -193,14 +192,26 @@ def tick_nav(nav, vision, ctrl, pi_power: PiPowerCache, now: float) -> None:
         vision.nav_markers = nav.active
 
 
-def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None, submit=None) -> int:
+def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None, submit=None,
+                       medication=None) -> int:
     """음성 컨트롤러 대기열의 walk·stop을 ESP32로 보내고, sleep(잘게)은 비전 취침 선언. 처리한 개수.
-    이동 중(M6)에는 "출발"(walk)을 보내지 않는다 (팀 합의 2026-12-02). "멈춰"는 항상 보낸다 (이동도 멈춤)."""
+    med("약 먹기 완료")는 복약 대기 중일 때만 confirm_voice()로 확인 (터치와 중복 확인 방지는 MedicationSync, D-025).
+    이동 중(M6)에는 "출발"(walk)을 보내지 않는다 (팀 합의 2026-12-02). "멈춰"는 항상 보낸다 (이동도 멈춤).
+    지켜보기(M5) 중 "출발"은 보행 조건을 확인한 뒤 지켜보기를 끝내고(nav_stop으로 회전 정지) walk를 보낸다 (D-024)."""
     sent = 0
     for action in voice.drain():
         if action.kind == "walk" and nav is not None and nav.active:
             log.info("음성 '%s' → 이동 중이라 보행 시작 안 함", action.word)
             continue
+        if action.kind == "walk" and nav is not None and nav.watching:
+            if not esp32.connected:     # 보낼 수 없으면 지켜보기를 그대로 둔다
+                log.warning("음성 '%s' → walk 못 보냄: ESP32 연결 없음 (지켜보기 유지)", action.word)
+                continue
+            nav.cancel(f"음성 '{action.word}' → 보행 시작")
+            if nav.watching:
+                log.warning("음성 '%s' → 지켜보기가 끝나지 않아 보행 시작 안 함", action.word)
+                continue
+            esp32.send(sm.nav_stop())   # 지켜보며 돌던 회전을 먼저 세운다 (돌지 않았으면 ESP32에서 무시됨)
         if action.kind == "stop" and nav is not None:
             nav.cancel(f"음성 '{action.word}'")   # ESP32 stop이 이동도 멈춤 → Pi도 nav_move를 그만 보냄
         if action.kind == "stop" and guide is not None:
@@ -211,6 +222,17 @@ def send_voice_actions(voice, esp32, next_id, vision=None, nav=None, guide=None,
                 continue
             submit(AlertReport("voice", datetime.now(timezone.utc), detail={"word": action.word}).to_op())
             log.warning("음성 '%s' → 위급 알람 voice", action.word)
+            sent += 1
+            continue
+        if action.kind == "med":      # 복약 확인: 기록·med_ack는 MedicationSync가 (대기 중이 아니면 None)
+            if medication is None:
+                log.warning("음성 '%s' → 복약 확인 못 함 (복약 연결 없음)", action.word)
+                continue
+            due = medication.confirm_voice()
+            if due is None:
+                log.info("음성 '%s' → 복약 대기 중이 아님 (이미 확인됐거나 알림 전) → 무시", action.word)
+                continue
+            log.info("음성 '%s' → 복약 %s 확인 (med_ack)", action.word, due)
             sent += 1
             continue
         if action.kind == "sleep":
