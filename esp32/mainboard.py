@@ -12,7 +12,7 @@
 #   - In rhythmic cueing: follow the person behind
 #       person near -> normal stride, person farther -> smaller stride
 #       person lost -> stop and blink eyes, lost too long -> end rhythmic cueing
-# Added: laser module (KY-008, GPIO 23 on the internal port)
+# Added: laser module (KY-008) - currently OFF, see v4 notes (GPIO 23 must not be used)
 #   - flashes on every beat together with the clap sound (rhythmic cueing only)
 #
 # [v2 changes]
@@ -50,11 +50,11 @@
 #       -> STEP 4 wait for a person behind -> STEP 5 person found -> walk forward
 #   - No "stand_four_legs" action before the clap any more (START_POSE_ACTION = ""),
 #     so the clap and laser start about 0.5 s after the touch
-#   - Laser pin is switched off right after power-on and again after MechDog() start-up
-#   - GPIO 23 is also driven by the board firmware (laser lit / blinked by itself),
-#     so outside rhythmic cueing the laser is forced OFF every loop (laser_guard)
-#   - The laser pin is RE-INITIALISED on every write (Pin.init): a plain value() is ignored
-#     when the firmware has connected GPIO 23 to one of its own hardware outputs
+#   - LASER IS OFF (LASER_PIN = None): GPIO 23 is a line of I2C bus 1
+#     (IMU 106, ultrasonic 119, rear ToF 41). Driving it as an output broke the ToF readings,
+#     so the person behind was never found and rhythmic cueing did not walk.
+#     This happens even with NO laser plugged in: the code itself drove the pin.
+#     Use a free pin later (check with pin_scan.py). The code never touches GPIO 23.
 #   - Faster app response: the app walking loop sends move() only when the direction changes
 #     and rests 10 ms per turn (it used to spin non-stop and slow down the bluetooth thread),
 #     motion loop checks for new commands every 20 ms (was 50 ms), bluetooth idle rest 5 ms
@@ -67,7 +67,6 @@ from Hiwonder_BLE import BLE
 from HW_MechDog import MechDog
 import machine
 import gc
-_laser_boot = machine.Pin(23, machine.Pin.OUT, value=0)   # laser off right after power-on (GPIO 23)
 try:
   import _thread
   bus_lock = _thread.allocate_lock()
@@ -143,7 +142,7 @@ BACKWARD_TRIM_DEG = -2       # used for straight backward walking (app backward)
 LASER_ENABLED = True         # False: never turn the laser on
 LASER_MODE = "beat"          # "on": laser stays ON during rhythmic cueing, OFF when it ends
                              # "beat": laser flashes with every clap during rhythmic cueing
-LASER_PIN = 23               # S pin of the laser module (found with the pin finder test)
+LASER_PIN = None             # None = no laser. NEVER 23 (I2C bus 1 line). Set a free GPIO number later
 LASER_FLASH_MS = 150         # how long the laser stays on for each beat
 LASER_DELAY_MS = 150         # the MP3 clap is heard a bit late; delay the laser so both match
 LASER_ONLY_WHILE_WALKING = False  # False: laser flashes with the clap from the trigger on (also while waiting)
@@ -178,8 +177,9 @@ mechdog = MechDog()
 i2c1 = Hiwonder_IIC.IIC(1)
 i2csonar = Hiwonder_IIC.I2CSonar(i2c1)
 touch = machine.Pin(TOUCH_PIN, machine.Pin.IN, machine.Pin.PULL_UP)
-laser = machine.Pin(LASER_PIN, machine.Pin.OUT, value=0)    # laser off again after MechDog() start-up
-laser.value(0)
+laser = None
+if LASER_PIN is not None and LASER_PIN != 23:
+  laser = machine.Pin(LASER_PIN, machine.Pin.OUT, value=0)  # laser off at start
 _last_touch_ms = 0
 
 _buses = {1: i2c1}
@@ -709,18 +709,15 @@ def eyes(r, g, b):
 
 
 def laser_set(on):
-  # init() takes GPIO 23 back from the firmware every time, then sets the level
-  v = 1 if (on and LASER_ENABLED) else 0
-  try:
-    laser.init(machine.Pin.OUT, value=v)
-  except Exception:
-    laser.value(v)
+  # does nothing when no laser pin is set
+  if laser is None:
+    return
+  laser.value(1 if (on and LASER_ENABLED) else 0)
 
 
 def laser_guard():
-  # GPIO 23 is also used by the board firmware; keep the laser OFF when rhythmic cueing is not running
-  if (_rhythm_flag==0):
-    laser_set(False)
+  # no longer needed (it was fighting the I2C bus); kept so the callers stay unchanged
+  return
 
 
 # ===== Trigger entry point and status report =====
