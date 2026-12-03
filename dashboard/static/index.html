@@ -1679,7 +1679,7 @@ async function sendRhythm(cmd){
 $("rhythmSafe").addEventListener("change", updateRhythm);
 
 /* ---------- M6 로봇 이동 (store.sendNavCommand → robot_commands, db 007) ---------- */
-let navBusy = false, navRooms = [], navCmd = null;
+let navBusy = false, navRooms = [], navCmd = null, navDismissed = null;   // navDismissed: 보호자가 닫은 지난 이동 결과 id
 function navResult(text, cls){ $("navResult").textContent = text; $("navResult").className = "result " + cls; }
 async function loadRooms(){
   if (!store.capabilities.navCommands) return;
@@ -1709,8 +1709,8 @@ function updateNav(){
   $("navStop").disabled = navBusy || !can;
   if (navBusy || $("navResult").dataset.sticky) return;
   if (!can){ navResult("이 데이터 소스에서는 로봇 이동 명령을 보낼 수 없어요.", "info"); return; }
-  if (navCmd && (moving || Date.now() - Date.parse(navCmd.finished_at || navCmd.requested_at) < 10 * 60 * 1000)){
-    const v = M.navResultView(navCmd, navRooms); navResult(v.text, v.cls); return;   // 진행 중·최근 10분 결과
+  if (M.navResultVisible(navCmd, Date.now(), navDismissed)){   // 진행 중, 또는 지난 결과 (도착 1분·실패 10분)
+    const v = M.navResultView(navCmd, navRooms); navResult(v.text, v.cls); return;
   }
   navResult(block ? "보낼 수 없어요: " + block : !$("navSafe").checked ? "안전 확인에 체크하면 보낼 수 있어요." : "보낼 준비가 됐어요.",
             block && $("navRoom").value ? "err" : "info");
@@ -1733,8 +1733,13 @@ async function sendNav(cmd){
   else navResult("✗ 전달 실패 — " + (M.COMMAND_ERROR[r.error] || r.error), "err");
   refreshRobot(); refreshNavCmd();
 }
-$("navRoom").addEventListener("change", updateNav);
-$("navSafe").addEventListener("change", updateNav);
+// 보호자가 다음 이동을 준비하면(방 고르기·안전 확인) 지난 결과는 내리고 준비 안내를 보여 줌
+function dismissNavResult(){
+  if (navCmd && navCmd.status !== "pending" && navCmd.status !== "sent") navDismissed = navCmd.id;
+  updateNav();
+}
+$("navRoom").addEventListener("change", dismissNavResult);
+$("navSafe").addEventListener("change", dismissNavResult);
 $("navGo").addEventListener("click", () => sendNav("go"));
 $("navStop").addEventListener("click", () => sendNav("stop"));
 

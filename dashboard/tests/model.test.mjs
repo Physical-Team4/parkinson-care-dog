@@ -246,6 +246,21 @@ test("로봇 이동 (M6): 시작 조건·결과 문장·길 잃음 알람 이름
   assert.match(M.kind("nav_lost").name, /길 잃음/);
 });
 
+test("navResultVisible: 도착·멈춤은 1분, 실패는 10분, 다음 이동을 준비하면 바로 내림 (2026-12-03 도착 문구가 계속 남음)", () => {
+  const end = Date.parse("2026-12-03T08:59:34Z");
+  const c = (o) => ({id: 17, kind: "nav_go", status: "done", error: null, requested_at: "2026-12-03T08:58:11Z", finished_at: "2026-12-03T08:59:34Z", ...o});
+  assert.equal(M.navResultVisible(null, end), false);
+  assert.equal(M.navResultVisible(c({status: "sent", finished_at: null}), end + 3600_000), true);   // 이동 중은 늘
+  assert.equal(M.navResultVisible(c({}), end + 59_000), true);                                      // 도착 직후
+  assert.equal(M.navResultVisible(c({}), end + 61_000), false);                                     // 1분 뒤 내림
+  assert.equal(M.navResultVisible(c({error: "cancelled"}), end + 61_000), false);
+  assert.equal(M.navResultVisible(c({status: "failed", error: "lost"}), end + 9 * 60_000), true);  // 실패는 놓치지 않게
+  assert.equal(M.navResultVisible(c({status: "failed", error: "lost"}), end + 11 * 60_000), false);
+  assert.equal(M.navResultVisible(c({status: "expired", finished_at: null}), Date.parse("2026-12-03T08:58:11Z") + 60_000), true);
+  assert.equal(M.navResultVisible(c({}), end + 1000, 17), false);                                   // 보호자가 닫음
+  assert.equal(M.navResultVisible(c({id: 18, status: "sent"}), end + 1000, 18), true);              // 진행 중은 닫혀도 보임
+});
+
 test("COMMAND_ERROR: F4 첫 안내를 ESP32가 거절(no mp3)·응답 없음(timeout)이면 이유를 문장으로", () => {
   assert.match(M.COMMAND_ERROR["no mp3"], /MP3 모듈/);
   assert.match(M.COMMAND_ERROR.timeout, /시간 초과/);
