@@ -250,4 +250,5 @@ python -m pi.scripts.marker_test --marker-cm 12 --at-cm 100 --seconds 10        
    "길 잃음" 시간은 `.env NAV_LOST_ALERT_S` (기본 420 = 7분, 실기기 확인 땐 60).
 4. **대시보드**: "🧭 로봇 방으로 보내기" 카드 → 방 고르기 → 안전 확인 → 보내기. 진행은 "이동 중 → 도착 / 실패 이유"로 보인다.
    멈춤 버튼·음성 "멈춰"로 멈춘다. 실패 이유 문구: `dashboard/static/js/model.js` `COMMAND_ERROR`.
-5. **개발 스크립트**(`nav_approach`)는 그대로 쓸 수 있다. 단 `pi.main`과 같이 켜지 말 것 (카메라·시리얼 공유 불가).
+5. **걸음 타이밍**: 리듬 보행은 BPM(기본 50)에 맞춰 MechDog 걸음 타이밍을 바꾸고 끝나도 그대로 둔다 → 이동(`nav_move`)을 시작할 때 ESP32가 Hiwonder 기본값 `NAV_GAIT_PARAMS`(150/500/40, 길찾기 실측 조건)로 되돌린다 (2026-12-03 A, `esp32/services/gait.py`). 그전에는 리듬 보행 뒤 방으로 보내기가 느려지고 회전량이 달라졌다.
+6. **개발 스크립트**(`nav_approach`)는 그대로 쓸 수 있다. 단 `pi.main`과 같이 켜지 말 것 (카메라·시리얼 공유 불가).

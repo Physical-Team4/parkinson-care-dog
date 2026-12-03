@@ -14,6 +14,7 @@ class Gait:
         self._driving = None          # 마지막 drive(보폭, 각도). 다른 동작(walk·stop) 뒤에는 None
         self._walk_at = None          # 걸음 설정 후 출발할 시각
         self._pose_at = None          # 정지 후 기본 자세로 돌아갈 시각
+        self._tempo_set = False       # 리듬 보행이 걸음 타이밍을 바꿨는지 (이동 때 기본값으로 되돌림)
         try:
             from HW_MechDog import MechDog
             self._dog = MechDog()     # 생성 시 모터가 켜지며 기본 자세로 움직임
@@ -31,6 +32,7 @@ class Gait:
             log("warn: beat too short for GAIT_LIFT_MS")
             return
         self._dog.set_gait_params(config.GAIT_LIFT_MS, touchdown_ms, config.GAIT_LIFT_HEIGHT_MM)
+        self._tempo_set = True
 
     def walk(self, speed):
         """걸음 설정이 적용될 시간을 두고 GAIT_START_DELAY_MS 뒤에 출발."""
@@ -47,6 +49,12 @@ class Gait:
             return
         self._walk_at = None
         self._pose_at = None
+        if self._tempo_set:
+            # 리듬 보행(예: 50 BPM)이 바꾼 느린 걸음 타이밍이 남아 있으면 이동이 느려지고 회전량이 달라진다
+            # → 길찾기를 실측한 기본 타이밍으로 되돌린다 (A, 2026-12-03)
+            self._dog.set_gait_params(*config.NAV_GAIT_PARAMS)
+            self._tempo_set = False
+            self._driving = None
         # 같은 값이면 다시 부르지 않는다: Pi가 0.2초마다 다시 보내는데 매번 move()를 부르면 걸음이 흔들렸다 (2026-11-30 A)
         if self._driving == (stride, angle):
             return

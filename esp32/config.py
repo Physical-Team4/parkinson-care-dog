@@ -109,6 +109,10 @@ GAIT_LIFT_MS = 150          # 다리가 공중에 있는 시간 (짧을수록 �
 GAIT_LIFT_HEIGHT_MM = 25    # 다리 드는 높이 (낮을수록 안정적)
 GAIT_START_DELAY_MS = 100   # 걸음 설정 후 출발까지 대기
 GAIT_STOP_POSE_DELAY_MS = 1000  # 정지 후 기본 자세로 돌아가기까지
+# 로봇 이동(길찾기·지켜보기, services/nav.py)의 걸음 타이밍 = Hiwonder 기본값 (들기ms, 착지ms, 다리높이mm, docs/mechdog-rhythm.md 4절).
+# 리듬 보행이 BPM에 맞춰 바꾼 값(set_tempo)이 끝나도 남아 있어서, 이동 시작 때 이 값으로 되돌린다 (A, 2026-12-03).
+# 길찾기 실측(회전 한 바퀴 약 47~49초, 보폭 40 ≈ 6cm/s)이 이 값에서 이뤄졌다.
+NAV_GAIT_PARAMS = (150, 500, 40)
 
 # ── 로봇 이동 nav_move·nav_stop (services/nav.py, docs/navigation.md §6, 합의 전 시험 구현, A) ──
 NAV_STRIDE_LIMIT_MM = 100   # move() 보폭 범위 (위키: -100~100 mm). 넘으면 잘라서 씀
