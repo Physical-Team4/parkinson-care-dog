@@ -4,6 +4,7 @@
   시작 명령은 첫 안내 sound의 ESP32 ack로 결과를 정한다 (리듬 보행 명령과 같은 방식, 안내 전체는 몇 분 걸림):
   ack ok → done, 거절 → failed + ESP32 err (예: "no mp3" = MP3 모듈 인식 안 됨, 안내도 멈춤),
   ack_timeout_s(3초) 안에 ack 없음 → failed timeout (안내 멈춤).
+  ack 전에 안내가 멈추면 (음성 "멈춰"·대시보드 멈춤·다른 동작 시작) → failed stopped, ESP32 끊김이면 failed esp32.
   ESP32에 보내기 전에 시작할 수 없으면 바로 failed + 이유:
   no_sound(MP3 트랙 번호 설정 없음) / esp32 / busy(다른 동작 중·이동 중·이미 안내 중).
 - 안내 중에는 로봇 mode를 "voice"로 보고한다 (ESP32는 F4를 모름): 대시보드 "발성 훈련 안내 중" 표시,
@@ -61,12 +62,6 @@ class VoiceGuideController:
             except queue.Empty:
                 break
             self._handle(cmd, now, esp32_ok, raw_mode, busy)
-        if self._starting is not None and now - self._starting[2] > self.ack_timeout_s:
-            cid = self._starting[0]
-            self._starting = None
-            log.warning("F4 안내 시작 실패: 첫 안내에 ESP32 응답 없음 (%.0f초)", self.ack_timeout_s)
-            self.session.stop("첫 안내 응답 없음 (timeout)")
-            self.worker.finish(cid, "failed", "timeout")
         if self.session.active:
             if not esp32_ok:
                 self.session.stop("ESP32 응답 없음")
@@ -74,20 +69,39 @@ class VoiceGuideController:
                 self.session.stop(f"다른 동작 시작 ({raw_mode})")
             else:
                 self.session.tick(now)
+        self._check_start(now, esp32_ok)
+
+    def _check_start(self, now: float, esp32_ok: bool) -> None:
+        """첫 안내 ack를 기다리는 시작 명령: 그 사이 안내가 멈췄거나 응답이 늦으면 failed."""
+        if self._starting is None:
+            return
+        if not self.session.active:    # 기다리는 중 멈춤 → 늦게 온 ack ok로 done이 되지 않게
+            self._finish_start("failed", "esp32" if not esp32_ok else "stopped",
+                               f"첫 안내 응답 전에 안내 멈춤 ({self.session.reason})")
+        elif now - self._starting[2] > self.ack_timeout_s:
+            self.session.stop("첫 안내 응답 없음 (timeout)")
+            self._finish_start("failed", "timeout", f"첫 안내에 ESP32 응답 없음 ({self.ack_timeout_s:.0f}초)")
+
+    def _finish_start(self, status: str, err: str | None, why: str) -> None:
+        cid = self._starting[0]
+        self._starting = None
+        if status == "done":
+            log.info("F4 안내 시작 확인 (%s)", why)
+        else:
+            log.warning("F4 안내 시작 실패: %s", why)
+        self.worker.finish(cid, status, err)
 
     def on_ack(self, msg: dict) -> None:
         self.session.handle_ack(msg)                       # 거절이면 안내를 멈춘다
         if self._starting is None or msg.get("id") != self._starting[1]:
             return
-        cid = self._starting[0]
-        self._starting = None
-        if msg.get("ok", True):
-            log.info("F4 안내 시작 확인 (첫 안내 재생)")
-            self.worker.finish(cid, "done", None)
-        else:
+        if not msg.get("ok", True):
             err = str(msg.get("err") or "rejected")[:40]
-            log.warning("F4 안내 시작 실패: 로봇이 첫 안내 거절 (%s)", err)
-            self.worker.finish(cid, "failed", err)
+            self._finish_start("failed", err, f"로봇이 첫 안내 거절 ({err})")
+        elif not self.session.active:  # ack 전에 stop()으로 멈춤 (음성 "멈춰" 등)
+            self._finish_start("failed", "stopped", f"첫 안내 응답 전에 안내 멈춤 ({self.session.reason})")
+        else:
+            self._finish_start("done", None, "첫 안내 재생")
 
     def stop(self, why: str) -> None:
         self.session.stop(why)

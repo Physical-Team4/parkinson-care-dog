@@ -181,7 +181,7 @@ export class SupabaseStore {
     return this._requestCommand(kind, null, row => ["done", "failed", "expired"].includes(row.status));
   }
   /** F4 발성 안내 시작·멈춤 (robot_commands voice_guide_*). 시작은 첫 안내의 ESP32 응답으로 done (안내는 몇 분),
-   *  못 하면 failed + 이유 (no_sound·esp32·busy, ESP32 거절 "no mp3" 등, 3초 응답 없음 timeout) */
+   *  못 하면 failed + 이유 (no_sound·esp32·busy, ESP32 거절 "no mp3" 등, 3초 응답 없음 timeout, 응답 전 멈춤 stopped) */
   async sendVoiceGuideCommand(cmd){
     const kind = cmd === "start" ? "voice_guide_start" : cmd === "stop" ? "voice_guide_stop" : null;
     if (!kind) return {ok: false, error: "rejected"};
