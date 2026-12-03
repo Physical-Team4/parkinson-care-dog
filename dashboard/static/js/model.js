@@ -408,10 +408,10 @@ export function sensorRows(view){
   const noReport = (key, name) => row(key, name, "none", "상태 보고 없음");
   if (!s) return [
     row("esp32", "MechDog 몸 (ESP32)", "none", "신호 없음"), row("imu", "기울기 센서 (IMU)", "none", "신호 없음"),
-    row("tof", "뒤 거리 센서 (ToF)", "none", "신호 없음"), row("laser", "레이저", "none", "신호 없음"),
+    row("tof", "뒤 거리 센서 (ToF)", "none", "신호 없음"),
     row("temp", "라즈베리파이 온도", "none", "신호 없음"), noReport("camera", "카메라 (쓰러짐 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
   ];
-  if (!fresh) return ["esp32:MechDog 몸 (ESP32)", "imu:기울기 센서 (IMU)", "tof:뒤 거리 센서 (ToF)", "laser:레이저", "temp:라즈베리파이 온도"]
+  if (!fresh) return ["esp32:MechDog 몸 (ESP32)", "imu:기울기 센서 (IMU)", "tof:뒤 거리 센서 (ToF)", "temp:라즈베리파이 온도"]
     .map(t => { const [k, n] = t.split(":"); return row(k, n, "unknown", unk); })
     .concat([noReport("camera", "카메라 (쓰러짐 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)")]);
   const walking = s.mode === "walking" || s.mode === "paused";
@@ -421,8 +421,6 @@ export function sensorRows(view){
         !esp ? "알 수 없음" : s.robot_tipped === true ? "넘어짐 감지" : s.robot_tipped === false ? "정상 자세" : "데이터 없음 (IMU 못 씀)"),
     row("tof", "뒤 거리 센서 (ToF)", !esp ? "unknown" : has(s.follow_distance_cm) ? "ok" : "none",
         !esp ? "알 수 없음" : has(s.follow_distance_cm) ? `${Math.round(s.follow_distance_cm)}cm 측정 중` : walking ? "값 없음 (사람 안 보임·센서 없음)" : "보행 중에만 측정"),
-    row("laser", "레이저", !esp ? "unknown" : s.laser_on === true ? "ok" : s.laser_on === false ? "off" : "none",
-        !esp ? "알 수 없음" : s.laser_on === true ? "켜짐 (바닥 박자)" : s.laser_on === false ? "꺼짐" : "데이터 없음"),
     row("temp", "라즈베리파이 온도", !has(s.pi_temp_c) ? "none" : s.pi_temp_c >= 80 ? "crit" : s.pi_temp_c >= 75 ? "warn" : "ok",
         has(s.pi_temp_c) ? `${Math.round(s.pi_temp_c)}°C${s.pi_temp_c >= 75 ? " 과열 주의" : ""}` : "데이터 없음"),
     noReport("camera", "카메라 (쓰러짐 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
@@ -462,7 +460,7 @@ export const FEATURES = {
              ref: "docs/validation/2026-11-29-t4-t8-integration-validation.md T6"},
   med:      {name: "복약 알림", level: "verified", note: "알림 → 터치 확인 실기기 확인 (11/29)",
              ref: "docs/validation/2026-11-29-t4-t8-integration-validation.md T5"},
-  rhythm:   {name: "리듬 보행 · 레이저", level: "built", note: "화면 버튼(robot_commands)·음성 \"출발\" 연결 · 실기기 확인 전",
+  rhythm:   {name: "리듬 보행", level: "built", note: "화면 버튼(robot_commands)·음성 \"출발\" 연결 · 실기기 확인 전",
              ref: "docs/features.md F3, D-023"},
   voice:    {name: "발성 훈련 안내", level: "pending", note: "원격 시작·멈춤 연결 · 안내 MP3 파일·번호 팀 확정 전",
              ref: "docs/decisions.md D-016"},

@@ -753,10 +753,10 @@ svg.ringsvg{width:60px;height:60px;flex:none}
       <div class="impl" data-feature="fall"></div>
     </article>
 
-    <!-- 리듬 큐잉 보행 · 레이저 -->
+    <!-- 리듬 큐잉 보행 (레이저는 하드웨어에서 뺌, 2026-12-03) -->
     <article class="card fcard" id="f-rhythm" style="--acc:#1c7ed6">
       <div class="fhead"><div class="ficon"><svg class="i"><use href="#i-steps"/></svg></div>
-        <div><h3>리듬 큐잉 보행 · 레이저</h3><div class="what">박자음과 바닥 레이저로 걸음을 이끌어 줌</div></div><span class="badge info" id="rhythmBadge">-</span></div>
+        <div><h3>리듬 큐잉 보행</h3><div class="what">박자음으로 걸음을 이끌어 줌</div></div><span class="badge info" id="rhythmBadge">-</span></div>
       <div class="kv">
         <div><span class="k">로봇 지금</span><span class="v" id="robotWalk" style="font-size:17px">-</span></div>
         <div><span class="k">박자</span><span class="v" id="targetBpm" style="font-size:15px">-</span><span class="s">따라오기 한도 <b id="targetFollow">-</b>cm</span></div>
@@ -768,7 +768,7 @@ svg.ringsvg{width:60px;height:60px;flex:none}
           <span class="muted"><span id="followState"></span> 한도 <b id="followMax">-</b>cm</span>
         </div>
         <div class="gauge" aria-hidden="true"><div class="fill" id="followFill" style="width:0"></div><div class="limit" id="followLimit"></div></div>
-        <div class="muted" id="laserLine">레이저: -</div>
+        <div class="muted" id="bpmLine">로봇 박자: -</div>
       </div>
       <div class="subbox">
         <label class="check"><input type="checkbox" id="rhythmSafe"> 보호자가 곁에 있고, 걸려 넘어질 물건이 없어요</label>
@@ -777,9 +777,9 @@ svg.ringsvg{width:60px;height:60px;flex:none}
       </div>
       <div class="live-line"><span>오늘 보행 훈련 <span class="badge info" style="margin-left:4px" id="walkBadge">-</span></span><b class="num" id="walkToday">-</b></div>
       <details class="more"><summary>어떻게 동작하나요?</summary>
-        <ul><li>로봇이 앞장서 걸으며 박자음(🔊)과 바닥의 레이저 점(🔴)으로 걸음 박자를 알려줘요. 발이 얼어붙는(동결) 순간 다시 걷도록 돕는 방법이에요.</li>
+        <ul><li>로봇이 앞장서 걸으며 박자음(🔊)으로 걸음 박자를 알려줘요. 발이 얼어붙는(동결) 순간 다시 걷도록 돕는 방법이에요.</li>
           <li>뒤쪽 거리 센서로 환자가 멀어지면 멈춰서 기다려요.</li>
-          <li>박자는 팀에서 정한 고정값을 써요 (대시보드에서 바꾸지 않음). 레이저는 기본 꺼짐, 바닥만 비춰요.</li>
+          <li>박자는 팀에서 정한 고정값을 써요 (대시보드에서 바꾸지 않음).</li>
           <li>시작·정지는 이 화면 버튼이나 "출발"·"멈춰" 음성(로봇에서 켜져 있을 때)으로 해요. 머리 터치는 위급 신고·복약 확인용이에요 (D-023).</li></ul>
       </details>
       <div class="impl" data-feature="rhythm"></div>
@@ -1636,8 +1636,7 @@ function renderFollow(s, online){
     $("followFill").classList.toggle("far", far);
     $("followState").textContent = far ? "🟠 멀어져서 로봇이 기다리는 중 ·" : "✓ 잘 따라오는 중 ·";
   }
-  $("laserLine").textContent = !(s && online) ? "레이저: -"
-    : `레이저: ${s.laser_on === true ? "🔴 켜짐" : s.laser_on === false ? "꺼짐" : "데이터 없음 (미연결)"}${s.bpm ? ` · 박자 ${Math.round(s.bpm)}보/분` : ""}`;
+  $("bpmLine").textContent = `로봇 박자: ${s && online && s.bpm ? `${Math.round(s.bpm)}보/분` : "-"}`;
 }
 
 

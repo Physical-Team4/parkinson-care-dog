@@ -31,9 +31,9 @@ test("activityView: 작동 중·대기 중·충전 중·오류 발생, 끊기면
 
 test("sensorRows: 보고 필드가 없는 카메라·마이크는 '상태 보고 없음', 끊기면 전부 '알 수 없음'", () => {
   const by = rows => Object.fromEntries(rows.map(r => [r.key, r]));
-  const ok = by(M.sensorRows(view({mode: "walking", follow_distance_cm: 120.4, laser_on: true})));
+  const ok = by(M.sensorRows(view({mode: "walking", follow_distance_cm: 120.4})));
   assert.equal(ok.tof.text, "120cm 측정 중");
-  assert.equal(ok.laser.state, "ok");
+  assert.equal(ok.laser, undefined);   // 레이저는 하드웨어에서 뺌 (2026-12-03)
   assert.equal(ok.camera.text, "상태 보고 없음");
   assert.equal(ok.mic.state, "none");
   assert.equal(by(M.sensorRows(view())).tof.text, "보행 중에만 측정");
@@ -42,8 +42,8 @@ test("sensorRows: 보고 필드가 없는 카메라·마이크는 '상태 보고
   const lost = M.sensorRows(view({connected: false, age_seconds: 60}));
   assert.ok(lost.filter(r => !["camera", "mic", "sonar"].includes(r.key)).every(r => r.state === "unknown"));
   assert.ok(M.sensorRows(M.robotView(null, NOW)).every(r => r.state === "none"));
-  // ESP32 응답 없음이면 ESP32에서 오는 값(IMU·ToF·레이저)은 판단하지 않음
-  assert.equal(by(M.sensorRows(view({esp32_ok: false, laser_on: true}))).laser.state, "unknown");
+  // ESP32 응답 없음이면 ESP32에서 오는 값(IMU·ToF)은 판단하지 않음
+  assert.equal(by(M.sensorRows(view({esp32_ok: false, follow_distance_cm: 100}))).tof.state, "unknown");
 });
 
 test("medProgress·nextDose: 꺼진 알림 제외, 기록 없는 줄은 복용으로 세지 않음", () => {
