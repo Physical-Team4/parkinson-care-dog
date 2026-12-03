@@ -28,6 +28,7 @@
   - F4 발성 안내: `voice_guide_start` → 첫 안내(MP3)를 ESP32가 받으면(`ack` ok) `done` (안내 몇 분), `voice_guide_stop` → 멈춤. 못 하면 `failed`:
     `no_sound`(Pi `.env` `F4_GUIDE_TRACK_*` MP3 번호 없음) / `esp32` / `busy`(대기·충전이 아님, 이동·지켜보기·이미 안내 중) /
     ESP32 거절 이유 그대로(예: `no mp3` = MP3 모듈 인식 안 됨) / `timeout`(첫 안내에 3초 안 응답 없음). 거절·timeout이면 안내도 멈춘다.
+    첫 안내 응답 전에 안내가 멈추면 `stopped`(음성 "멈춰"·대시보드 멈춤·다른 동작 시작), ESP32가 끊기면 `esp32` (2026-12-03, 늦게 온 ack로 `done`이 되지 않게).
     안내 중에는 Pi가 status `mode`를 `voice`로 보낸다 (ESP32 대기·충전일 때만, 대시보드 "발성 훈련 안내 중").
 
 settings 형식 (Pi `fetch_settings()` 반환):

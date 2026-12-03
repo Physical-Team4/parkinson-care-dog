@@ -249,4 +249,5 @@ test("로봇 이동 (M6): 시작 조건·결과 문장·길 잃음 알람 이름
 test("COMMAND_ERROR: F4 첫 안내를 ESP32가 거절(no mp3)·응답 없음(timeout)이면 이유를 문장으로", () => {
   assert.match(M.COMMAND_ERROR["no mp3"], /MP3 모듈/);
   assert.match(M.COMMAND_ERROR.timeout, /시간 초과/);
+  assert.match(M.COMMAND_ERROR.stopped, /멈췄어요/);   // 첫 안내 응답 전에 멈춤
 });

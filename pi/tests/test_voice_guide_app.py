@@ -185,3 +185,41 @@ def test_main_run_mock_voice_guide_without_numbers(tmp_path):
         pi_main.build = real_build
     cmd = built["ctrl"].remote.commands[0]
     assert cmd["status"] == "failed" and cmd["error"] in ("no_sound", "esp32")
+
+
+def _rows(remote):
+    return [(c["kind"], c["status"], c.get("error")) for c in remote.commands]
+
+
+def test_dashboard_stop_while_waiting_fails_start_and_ignores_late_ack():
+    """첫 안내 ack 전에 멈춤 → 시작 명령은 failed stopped (늦게 온 ack ok로 done이 되지 않음)."""
+    g, worker, remote, link, _ = make()
+    start(g, worker, remote)
+    remote.add_command("voice_guide_stop")
+    worker.step()
+    g.tick(0.5, True, "idle")
+    worker.step()
+    assert _rows(remote) == [("voice_guide_start", "failed", "stopped"), ("voice_guide_stop", "done", None)]
+    g.on_ack({"t": "ack", "id": first_sound_id(link), "ok": True})   # 늦게 온 ack
+    worker.step()
+    assert _rows(remote)[0] == ("voice_guide_start", "failed", "stopped")
+    assert not g.active and g.idle
+
+
+def test_voice_stop_before_ack_fails_start():
+    """음성 "멈춰"(stop()) 뒤 tick 전에 ack ok가 와도 done이 아님."""
+    g, worker, remote, link, _ = make()
+    start(g, worker, remote)
+    g.stop("음성 '멈춰'")
+    g.on_ack({"t": "ack", "id": first_sound_id(link), "ok": True})
+    worker.step()
+    assert _rows(remote) == [("voice_guide_start", "failed", "stopped")]
+
+
+def test_esp32_lost_while_waiting_fails_with_esp32():
+    g, worker, remote, link, _ = make()
+    start(g, worker, remote)
+    g.tick(0.5, False, "idle")
+    worker.step()
+    assert _rows(remote) == [("voice_guide_start", "failed", "esp32")]
+    assert not g.active
