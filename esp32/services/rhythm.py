@@ -46,8 +46,11 @@ class Rhythm:
             return self.set_bpm(bpm, now)
         if bpm is None or not (config.BPM_MIN <= bpm <= config.BPM_MAX):
             return False, "bpm range"
-        if not self._following() and self.tof is not None:
-            self.tof.find()           # 부팅 때 못 찾았으면 한 번 더 (2026-12-02 검증 5-1)
+        if self.tof is not None:
+            # 보행 시작마다 다시 찾고 연속 측정을 새로 시작한다. 부팅 때 못 찾은 경우(2026-12-02 검증 5-1)뿐 아니라,
+            # 찾았어도 측정이 멈춰 값이 계속 None인 경우가 있었다 (2026-12-03 A 실기기: 앱에서만 follow_distance_cm 계속 null,
+            # 같은 드라이버로 MechDog 켜진 뒤 새로 초기화하면 정상). 센서가 있으면 약 0.1~1초 걸림.
+            self.tof.find()
         if not self._following() and config.RHYTHM_REQUIRE_TOF:
             log("warn: rhythm refused - no tof (person cannot be followed)")
             return False, "no tof"    # 사람과 상관없이 계속 걷지 않게. Pi는 대시보드 명령에 failed "no tof"
