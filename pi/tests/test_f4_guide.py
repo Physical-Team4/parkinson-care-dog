@@ -146,7 +146,9 @@ def test_config_from_env(monkeypatch):
     for k in ("F4_GUIDE_TRACK_START", "F4_GUIDE_TRACK_PHONATE", "F4_GUIDE_REPS", "F4_GUIDE_PHONATE_S"):
         monkeypatch.delenv(k, raising=False)
     s = load_settings()
-    assert s.f4_guide_track_start is None and s.f4_guide_reps == 3      # 비우면 끔 + 임시 기본값
+    assert s.f4_guide_track_start == 31 and s.f4_guide_reps == 3        # 비우면 SD 카드 기본 31~35 (2026-12-03)
+    monkeypatch.setenv("F4_GUIDE_TRACK_START", "0")
+    assert load_settings().f4_guide_track_start is None                  # 0이면 그 안내 끔
     monkeypatch.setenv("F4_GUIDE_TRACK_START", "21")
     monkeypatch.setenv("F4_GUIDE_REPS", "5")
     monkeypatch.setenv("F4_GUIDE_PHONATE_S", "8")

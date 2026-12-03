@@ -32,13 +32,14 @@ RHYTHM_REQUIRE_TOF = True   # True: ToF가 없으면 리듬 보행 시작 거부
 MP3_I2C_BUS = 2             # 확인됨 (2026-12-03, C): MP3는 포트 1 = 버스 2 (WonderEcho도 포트 1에서 버스 2). 없으면 다른 버스도 찾음
 MP3_VOLUME = 25             # F3 테스트에서 쓴 값
 MP3_TRACK_BEAT = 25         # 확인됨 (2026-12-03, C): SD카드 박수 소리 트랙
-MP3_TRACK_ALARM = None
-MP3_TRACK_MEDICATION = None
-MP3_TRACK_PI_LOW = None     # TODO(D): "로봇 배터리를 충전해 주세요" 안내 (pi_low)
-MP3_TRACK_SHUTDOWN = None   # TODO(D): "로봇을 끕니다" 안내 (shutdown)
+# 팀 공통 음원 26~29: SD 카드 MP3/0026~0029.mp3. 실기기 재생 확인 (2026-12-03 A: 25·26·27·28·29·31 번호대로 재생)
+MP3_TRACK_ALARM = 26        # 경보음 (Pi 무응답 때 touch_sos·med_missed 현장 경보)
+MP3_TRACK_MEDICATION = 27   # 복약 안내 ("약 드실 시간이에요")
+MP3_TRACK_PI_LOW = 28       # "로봇 배터리를 충전해 주세요" (pi_low)
+MP3_TRACK_SHUTDOWN = 29     # "로봇을 끕니다" (shutdown)
 MP3_TRACK_SOS_AGAIN = None  # "도와줘"를 한 번 들음 → "한 번 더 말씀해 주세요" (Pi cue sos_again). None이면 부저 삐삐
 # F4 발성 훈련 안내(D-016)는 Pi가 `sound`로 트랙 번호를 보낸다 → 번호는 pi/app/config.py F4_GUIDE_TRACK_* 에서만.
-# ESP32는 받은 번호를 그대로 재생 (controllers/serial_cmd.py play_sound). 문구 MP3 파일은 아직 없음 (docs/todo.md)
+# ESP32는 받은 번호를 그대로 재생 (controllers/serial_cmd.py play_sound). F4 안내는 SD 카드 0031~0035 (B, 2026-12-03)
 
 # ── MP3 트랙이 None일 때 내장 부저로 대신 (services/sounds.py). (Hz, ms), Hz 0 = 쉼 ──
 # 2026-11-27 D 실기기에서 세 소리 모두 확인 (PC 중계로 pi_low·shutdown 흉내, Pi 꺼짐 중 터치 SOS → 경보). 음량 기준: 복약 "삐빅" 100(작게), 펌웨어 기본 500

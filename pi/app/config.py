@@ -36,6 +36,14 @@ def _opt_int(value: str | None) -> int | None:
     return int(value) if value not in (None, "") else None
 
 
+def _track(value: str | None, default: int) -> int | None:
+    """MP3 트랙 번호: 비우면 기본값, 0이면 None(그 안내 끔)."""
+    if value is None or value.strip() == "":
+        return default
+    n = int(value)
+    return n if n > 0 else None
+
+
 def _opt_float(value: str | None) -> float | None:
     return float(value) if value not in (None, "") else None
 
@@ -287,11 +295,13 @@ class Settings:
     # ── F4 발성 훈련 음성 안내 (D-016, services/voice/f4_guide.py). 측정 없음, 마이크 안 씀 ──
     # MP3 트랙 번호 = MechDog SD 카드 파일 번호. 문구 파일이 아직 없어 미정 → None이면 안내 끔 (경고).
     # 시작·발성 안내·쉬기·끝은 필수, 준비(숨 들이쉬기)는 선택. 횟수·시간은 임시값 (팀 협의, docs/todo.md "F4 안내형 준비")
-    f4_guide_track_start: int | None = None
-    f4_guide_track_ready: int | None = None
-    f4_guide_track_phonate: int | None = None
-    f4_guide_track_rest: int | None = None
-    f4_guide_track_end: int | None = None
+    # SD 카드 MP3/0031~0035 (B 제작 2026-12-03, docs/validation/2026-12-03-f4-guide-audio-sd-card.md).
+    # 2026-12-03 A: 실기기에서 번호대로 재생 확인 (31). .env F4_GUIDE_TRACK_*로 바꿀 수 있음, 0이면 끔
+    f4_guide_track_start: int | None = 31
+    f4_guide_track_ready: int | None = 32
+    f4_guide_track_phonate: int | None = 33
+    f4_guide_track_rest: int | None = 34
+    f4_guide_track_end: int | None = 35
     f4_guide_reps: int = 3
     f4_guide_phonate_s: float = 10.0
     f4_guide_rest_s: float = 5.0
@@ -360,11 +370,11 @@ def load_settings(env_file: Path | None = None) -> Settings:
         voice_commands_enabled=_bool(env.get("VOICE_COMMANDS_ENABLED"), default=False),
         x1200_pld_power_ok_level=_opt_int(env.get("X1200_PLD_POWER_OK_LEVEL")),
         pi_shutdown_on_power_loss=_bool(env.get("PI_SHUTDOWN_ON_POWER_LOSS"), default=False),
-        f4_guide_track_start=_opt_int(env.get("F4_GUIDE_TRACK_START")),
-        f4_guide_track_ready=_opt_int(env.get("F4_GUIDE_TRACK_READY")),
-        f4_guide_track_phonate=_opt_int(env.get("F4_GUIDE_TRACK_PHONATE")),
-        f4_guide_track_rest=_opt_int(env.get("F4_GUIDE_TRACK_REST")),
-        f4_guide_track_end=_opt_int(env.get("F4_GUIDE_TRACK_END")),
+        f4_guide_track_start=_track(env.get("F4_GUIDE_TRACK_START"), 31),
+        f4_guide_track_ready=_track(env.get("F4_GUIDE_TRACK_READY"), 32),
+        f4_guide_track_phonate=_track(env.get("F4_GUIDE_TRACK_PHONATE"), 33),
+        f4_guide_track_rest=_track(env.get("F4_GUIDE_TRACK_REST"), 34),
+        f4_guide_track_end=_track(env.get("F4_GUIDE_TRACK_END"), 35),
         f4_guide_reps=_int(env.get("F4_GUIDE_REPS"), 3),
         f4_guide_phonate_s=_float(env.get("F4_GUIDE_PHONATE_S"), 10.0),
         f4_guide_rest_s=_float(env.get("F4_GUIDE_REST_S"), 5.0),
