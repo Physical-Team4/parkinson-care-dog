@@ -65,7 +65,7 @@ D-024(지켜보기 중 "출발", 18), 취침 선언(8), F4 재생(11–15), 바�
 
 ## 4. ESP32 펌웨어 확인
 
-- 보드 파일 24개를 `mpremote ... resume`으로 읽어(쓰기 없음) main `e4eae8c`의 `esp32/`와 비교: `boot.py`를 뺀 23개가 모두 같고, main에만 있는 실행 파일은 없다.
+- 보드 파일 23개를 `mpremote ... resume`으로 읽어(쓰기 없음) main `e4eae8c`의 `esp32/`와 비교: `boot.py`를 뺀 22개가 모두 같고, main에만 있는 실행 파일은 없다.
 - 복약에 쓰는 `settings.med_times`, `med_due`, `med_ack`(음성), `med_ok`(터치), 눈 파랑 깜빡임, `cue sos_again`(D-022)을 지원한다. PR #105는 ESP32를 바꾸지 않아 업로드하지 않았다.
 - 읽는 동안 보드의 `main.py`가 멈추므로 시험 전에 로봇 전원을 껐다 켰다.
 
