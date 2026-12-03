@@ -146,6 +146,13 @@ def test_tof_found_again_at_start(monkeypatch):
     assert r.start(96, now=0) == (True, None) and r.mode == "paused"
 
 
+def test_tof_restarted_at_every_start_even_if_found(env):
+    # 2026-12-03 실기기: 부팅 때 찾았어도 측정이 멈춰 값이 계속 None → 보행 시작마다 다시 초기화
+    assert env.r.start(50, now=0) == (True, None) and env.tof.finds == 1
+    env.r.stop(100)
+    assert env.r.start(50, now=200) == (True, None) and env.tof.finds == 2
+
+
 def test_bad_bpm_refused_before_tof_check(env):
     env.tof.enabled = False
     assert env.r.start(150, now=0) == (False, "bpm range") and env.tof.finds == 0
