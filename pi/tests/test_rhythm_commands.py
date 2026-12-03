@@ -116,3 +116,30 @@ def test_main_run_mock_rhythm_command_fails_without_esp32(tmp_path):
         pi_main.build = real_build
     cmd = built["ctrl"].remote.commands[0]
     assert (cmd["status"], cmd["error"]) == ("failed", "esp32")    # mock ESP32는 status를 안 보냄
+
+
+def test_start_while_watching_ends_watch_and_stops_rotation_first():
+    """지켜보기(M5) 중 대시보드 보행 시작 → 음성 "출발"과 같게 (D-024): 지켜보기 끝 → nav_stop → walk."""
+    remote, link = mock.MockRemote(), mock.MockEsp32Link()
+    worker = CommandWorker(remote, 2.0, kinds=list(RHYTHM_KINDS))
+    state = {"watching": True}
+    cancelled = []
+
+    def cancel(why):
+        cancelled.append(why)
+        state["watching"] = False
+    rc = RhythmController(worker, link.send, iter(range(100, 200)).__next__, lambda: 50,
+                          cancel_nav=cancel, watching=lambda: state["watching"])
+    run_cmd(rc, worker, remote, "rhythm_start")
+    assert cancelled and [m["t"] for m in sent(link)] == ["nav_stop", "walk"]
+    assert sent(link)[-1]["bpm"] == 50
+
+
+def test_blocked_start_keeps_watching():
+    remote, link = mock.MockRemote(), mock.MockEsp32Link()
+    worker = CommandWorker(remote, 2.0, kinds=list(RHYTHM_KINDS))
+    cancelled = []
+    rc = RhythmController(worker, link.send, iter(range(100, 200)).__next__, lambda: 50,
+                          cancel_nav=cancelled.append, watching=lambda: True)
+    run_cmd(rc, worker, remote, "rhythm_start", RobotView(esp32_ok=False))
+    assert cancelled == [] and link.sent == []          # 시작 못 하면 지켜보기 그대로

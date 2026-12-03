@@ -115,7 +115,8 @@ class RhythmController:
 
     def __init__(self, worker: CommandWorker, send: Callable[[bytes], None], next_id: Callable[[], int],
                  bpm: Callable[[], int | None], *, ack_timeout_s: float = 3.0,
-                 cancel_nav: Callable[[str], None] | None = None) -> None:
+                 cancel_nav: Callable[[str], None] | None = None,
+                 watching: Callable[[], bool] = lambda: False) -> None:
         self.worker = worker
         self.inbox = worker.box("rhythm")
         self.send = send
@@ -123,6 +124,7 @@ class RhythmController:
         self.bpm = bpm
         self.ack_timeout_s = ack_timeout_s
         self.cancel_nav = cancel_nav
+        self.watching = watching                # 도착 후 지켜보기(M5) 중인지
         self._waiting: dict[int, tuple[int, float]] = {}   # ESP32 msg id → (명령 id, 보낸 시각)
 
     @property
@@ -168,6 +170,11 @@ class RhythmController:
             log.warning("대시보드 → 보행 시작 안 함 (%s)", block)
             self.worker.finish(cid, "failed", block)
             return
+        if self.watching() and self.cancel_nav is not None:
+            # 음성 "출발"과 같게 (D-024): 지켜보기를 끝내고 돌던 회전을 먼저 세운 뒤 보행.
+            # 안 그러면 status가 walking으로 바뀔 때까지(약 1초) 지켜보기 회전 명령이 더 나간다 (ESP32가 busy로 거절)
+            self.cancel_nav("대시보드 보행 시작")
+            self.send(sm.nav_stop())
         self._send_wait(lambda mid: sm.walk(bpm, mid), cid, now)
         log.info("대시보드 → 보행 시작 (bpm %s)", bpm)
 
@@ -188,10 +195,11 @@ class RhythmController:
 
 
 def build_rhythm(settings, worker: CommandWorker, send: Callable[[bytes], None], next_id: Callable[[], int],
-                 bpm: Callable[[], int | None], cancel_nav: Callable[[str], None] | None) -> RhythmController | None:
+                 bpm: Callable[[], int | None], cancel_nav: Callable[[str], None] | None,
+                 watching: Callable[[], bool] = lambda: False) -> RhythmController | None:
     if not settings.rhythm_commands_enabled:
         log.info("RHYTHM_COMMANDS_ENABLED=false → 대시보드 보행 명령 끔")
         return None
     worker.add_kinds(RHYTHM_KINDS)
     log.info("대시보드 보행 명령 켬 (박자 = 설정 target_bpm)")
-    return RhythmController(worker, send, next_id, bpm, cancel_nav=cancel_nav)
+    return RhythmController(worker, send, next_id, bpm, cancel_nav=cancel_nav, watching=watching)
