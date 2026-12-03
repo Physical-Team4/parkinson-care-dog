@@ -301,6 +301,21 @@ export function navResultView(cmd, rooms = []){
   return {text: `✗ "${label}" 이동 실패 — ` + (COMMAND_ERROR[why] || why || "알 수 없는 이유"), cls: "err", done: true};
 }
 
+/** 지난 이동 결과를 카드에 얼마나 보여 줄지 (끝난 시각부터). 도착·멈춤은 잠깐, 실패는 놓치지 않게 길게 */
+export const NAV_RESULT_SHOW_MS = {ok: 60_000, err: 10 * 60_000};
+
+/** 이동 카드에 이 명령 결과를 보여 줄지. 진행 중이면 항상, 끝났으면 NAV_RESULT_SHOW_MS 안이고
+ *  보호자가 다음 이동을 준비하며 닫지 않았을 때만 (dismissedId = 닫은 명령 id). 2026-12-03: 도착 문구가 10분 내내 남던 것 */
+export function navResultVisible(cmd, nowMs, dismissedId = null){
+  if (!cmd) return false;
+  if (cmd.status === "pending" || cmd.status === "sent") return true;
+  if (dismissedId != null && cmd.id === dismissedId) return false;
+  const at = Date.parse(cmd.finished_at || cmd.requested_at);
+  if (!Number.isFinite(at)) return false;
+  const ok = cmd.status === "done";              // 도착 또는 멈춤(cancelled)
+  return nowMs - at < (ok ? NAV_RESULT_SHOW_MS.ok : NAV_RESULT_SHOW_MS.err);
+}
+
 /** F4 안내 원격 시작 전 조건. null=가능. 안내형은 마이크를 쓰지 않지만 MP3를 박자음과 같이 쓰므로 대기 중에만 */
 export function voiceGuideStartBlock(robot){
   if (!robot.status || robot.online !== true || robot.delayed) return "로봇이 연결돼 있지 않아요";
