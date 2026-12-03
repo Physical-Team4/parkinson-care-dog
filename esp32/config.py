@@ -18,6 +18,10 @@ LASER_PIN = 23              # 확인됨 (2026-11-27, C): 핀 찾기 테스트에
 
 # ── 내장: 머리 발광 초음파 RGB 눈 (IIC1). 터치 피드백 ──
 EYES_I2C_BUS = 1
+EYES_MIN_GAP_MS = 20        # 눈 쓰기 사이 최소 간격. 더 빨리 오면 미뤘다가 tick에서 씀 (2026-12-03 주황 고착 대응, 효과 미검증)
+EYES_RETRY_MS = 200         # 눈 쓰기 실패 뒤 다시 쓰는 간격
+EYES_RETRY_MAX = 25         # 연속 실패가 이 횟수면 다음 색 요청까지 그만 씀 (약 5초. 실패가 느리게 나도 메인 루프를 오래 막지 않게)
+EYES_REOPEN_AFTER = 5       # 연속 실패가 이 횟수의 배수일 때마다 눈 장치를 다시 연다
 
 # ── 포트 2: VL53L1X 뒤 ToF (drivers/vl53l1x.py, docs/mechdog-tof.md) ──
 TOF_I2C_BUS = 1             # 먼저 찾을 버스. 실기기 scan()에서 버스 1에 0x29 (C, Tof_test.py). 없으면 다른 버스도 찾음

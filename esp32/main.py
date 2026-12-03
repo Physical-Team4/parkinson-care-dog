@@ -45,6 +45,7 @@ def main():
             medication.tick(now, serial, hb)
             buzzer.tick(now)
             touch.tick(now, serial, hb)
+            eyes.tick(now)                       # 못 쓴 눈 색 다시 쓰기 (drivers/eyes.py)
             tilt.tick(now)
             nav.tick(now)
             if utime.ticks_diff(now, last_status) >= config.STATUS_INTERVAL_MS:
