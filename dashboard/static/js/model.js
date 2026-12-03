@@ -30,7 +30,7 @@ export const F4 = {
 
 // 알람 source → 화면 이름. 등급은 alerts.severity가 기준 (없으면 level)
 export const KIND = {
-  camera:            {name: "낙상 감지 (넘어지는 동작)", title: "낙상 감지!",   icon: "🧍", level: "crit"},
+  camera:            {name: "쓰러짐 감지 (넘어지는 동작)", title: "쓰러짐 감지!",   icon: "🧍", level: "crit"},
   no_motion:         {name: "움직임 없음",          title: "움직임 없음!",     icon: "⏸️", level: "crit"},
   touch:             {name: "위급 신고 (터치)",     title: "위급 신고!",       icon: "🆘", level: "crit"},
   voice:             {name: '위급 신고 ("도와줘")', title: "위급 신고!",       icon: "🆘", level: "crit"},
@@ -260,7 +260,7 @@ export const COMMAND_ERROR = {
   camera: "로봇 카메라가 꺼져 있어 길을 볼 수 없어요.",
   esp32: "MechDog 몸(ESP32)이 응답하지 않아요.",
   interrupted: "다른 동작(경보·복약 알림·보행)이 시작돼 이동을 멈췄어요.",
-  fall_alarm: "낙상이 감지돼 이동을 멈췄어요. 알람을 먼저 확인하세요.",
+  fall_alarm: "쓰러짐이 감지돼 이동을 멈췄어요. 알람을 먼저 확인하세요.",
   cancelled: "이동을 멈췄어요.",
   restarted: "로봇 앱이 다시 시작돼 이동이 끝났어요.",
   app_stopped: "로봇 앱이 꺼져 이동이 끝났어요.",
@@ -394,11 +394,11 @@ export function sensorRows(view){
   if (!s) return [
     row("esp32", "MechDog 몸 (ESP32)", "none", "신호 없음"), row("imu", "기울기 센서 (IMU)", "none", "신호 없음"),
     row("tof", "뒤 거리 센서 (ToF)", "none", "신호 없음"), row("laser", "레이저", "none", "신호 없음"),
-    row("temp", "라즈베리파이 온도", "none", "신호 없음"), noReport("camera", "카메라 (낙상 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
+    row("temp", "라즈베리파이 온도", "none", "신호 없음"), noReport("camera", "카메라 (쓰러짐 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
   ];
   if (!fresh) return ["esp32:MechDog 몸 (ESP32)", "imu:기울기 센서 (IMU)", "tof:뒤 거리 센서 (ToF)", "laser:레이저", "temp:라즈베리파이 온도"]
     .map(t => { const [k, n] = t.split(":"); return row(k, n, "unknown", unk); })
-    .concat([noReport("camera", "카메라 (낙상 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)")]);
+    .concat([noReport("camera", "카메라 (쓰러짐 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)")]);
   const walking = s.mode === "walking" || s.mode === "paused";
   return [
     row("esp32", "MechDog 몸 (ESP32)", s.esp32_ok ? "ok" : "crit", s.esp32_ok ? "응답 중" : "응답 없음"),
@@ -410,7 +410,7 @@ export function sensorRows(view){
         !esp ? "알 수 없음" : s.laser_on === true ? "켜짐 (바닥 박자)" : s.laser_on === false ? "꺼짐" : "데이터 없음"),
     row("temp", "라즈베리파이 온도", !has(s.pi_temp_c) ? "none" : s.pi_temp_c >= 80 ? "crit" : s.pi_temp_c >= 75 ? "warn" : "ok",
         has(s.pi_temp_c) ? `${Math.round(s.pi_temp_c)}°C${s.pi_temp_c >= 75 ? " 과열 주의" : ""}` : "데이터 없음"),
-    noReport("camera", "카메라 (낙상 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
+    noReport("camera", "카메라 (쓰러짐 감지)"), noReport("mic", "마이크 (음성 명령)"), noReport("sonar", "앞 초음파 (장애물)"),
   ];
 }
 
@@ -441,7 +441,7 @@ export const fmtIn = min => min < 1 ? "곧" : min < 60 ? `${min}분 뒤` : `${Ma
  * 근거 문서를 바꾸면 여기도 고친다.
  */
 export const FEATURES = {
-  fall:     {name: "낙상 감지", level: "built",    note: "Pi 비전 구현 · 대시보드 연동 실기기 확인 전",
+  fall:     {name: "쓰러짐 감지", level: "built",    note: "Pi 비전 구현 · 대시보드 연동 실기기 확인 전",
              ref: "docs/features.md F6·F7"},
   sos:      {name: "위급 신고", level: "partial",  note: "터치 3초 실기기 확인 (11/29) · \"도와줘\" 두 번(D-022) 구현, 실기기 확인 전",
              ref: "docs/validation/2026-11-29-t4-t8-integration-validation.md T6"},

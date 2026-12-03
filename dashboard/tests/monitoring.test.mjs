@@ -85,7 +85,7 @@ test("timelineItems: 오늘 알람·복약만, 시각 순서, 다른 날 알람�
   const rows = [{time: "08:00", name: "아침", enabled: true, status: "confirmed"}, {time: "12:00", name: "점심", enabled: false, status: "off"}];
   const t = M.timelineItems(ev, rows, now);
   assert.deepEqual(t.items.map(i => i.type), ["dose", "alert", "alert"]);
-  assert.equal(t.items[2].label, "14:02 낙상 감지 (넘어지는 동작)");
+  assert.equal(t.items[2].label, "14:02 쓰러짐 감지 (넘어지는 동작)");
   assert.equal(t.items[2].open, true);
   assert.ok(Math.abs(t.now - 15 / 24) < 1e-9);
   assert.match(t.items[0].label, /복용 확인/);

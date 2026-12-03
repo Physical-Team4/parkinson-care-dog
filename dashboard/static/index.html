@@ -84,7 +84,7 @@ button.chip{min-height:34px}
 @keyframes pulse{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--crit) 25%,transparent)}}
 @media (prefers-reduced-motion: reduce){#status.alarm{animation:none}}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-/* 로봇이 연결돼 있어야 낙상·위급 신고를 받을 수 있음 → 환자 안전 카드에 함께 표시 */
+/* 로봇이 연결돼 있어야 쓰러짐·위급 신고를 받을 수 있음 → 환자 안전 카드에 함께 표시 */
 .watch{font-size:14.5px;font-weight:700;border-radius:10px;padding:7px 10px;background:var(--panel-2);color:var(--muted)}
 .watch.ok{background:var(--ok-soft);color:var(--ok)} .watch.warn{background:var(--warn-soft);color:var(--warn)}
 .watch.off{background:var(--off-soft);color:var(--ink-2);border:1px dashed var(--off)}
@@ -491,7 +491,7 @@ svg.ringsvg{width:60px;height:60px;flex:none}
 .zone-head h2::before{content:"";width:6px;height:22px;border-radius:3px;background:var(--zacc,var(--brand))}
 .ztag{font-size:11.5px;font-weight:800;letter-spacing:.12em;color:var(--zacc,var(--brand));text-transform:uppercase}
 
-/* 낙상 카드의 자세 보기도 조금 작게 */
+/* 쓰러짐 카드의 자세 보기도 조금 작게 */
 .wrap.lower .pose-box{grid-template-columns:130px minmax(0,1fr)}
 .legend{color:var(--ink-2)}
 /* 예전 #status·#robotCard 규칙(아이디 선택자)을 이 테마로 덮어씀 */
@@ -531,7 +531,7 @@ svg.ringsvg{width:60px;height:60px;flex:none}
     <div class="logo" aria-hidden="true">🐕</div>
     <div style="min-width:0">
       <h1>PD-Dog 돌봄 관제 센터</h1>
-      <div class="tagline">파킨슨병 환자 곁에서 낙상을 지켜보고, 걷기·발성 재활과 복약을 돕는 4족 로봇</div>
+      <div class="tagline">파킨슨병 환자 곁에서 쓰러짐을 지켜보고, 걷기·발성 재활과 복약을 돕는 4족 로봇</div>
     </div>
   </div>
   <div class="chips">
@@ -612,7 +612,7 @@ svg.ringsvg{width:60px;height:60px;flex:none}
     <div class="pane kpipane" aria-label="오늘 요약">
       <div class="pane-head"><h3>오늘 돌봄</h3><span class="sub">오늘 0시부터</span></div>
       <div class="kpis">
-        <div class="kpi crit" style="--acc:#ef4444"><span class="ic"><svg class="i"><use href="#i-fall"/></svg></span><span class="label">낙상 감지</span><span class="value num" id="kFall">0<small>건</small></span></div>
+        <div class="kpi crit" style="--acc:#ef4444"><span class="ic"><svg class="i"><use href="#i-fall"/></svg></span><span class="label">쓰러짐 감지</span><span class="value num" id="kFall">0<small>건</small></span></div>
         <div class="kpi crit" style="--acc:#f97316"><span class="ic"><svg class="i"><use href="#i-sos"/></svg></span><span class="label">위급 신고</span><span class="value num" id="kSos">0<small>건</small></span></div>
         <div class="kpi" style="--acc:#10b981"><span class="ic"><svg class="i"><use href="#i-pill"/></svg></span><span class="label">복용 확인</span><span class="value num" id="kMed">-</span>
           <div class="wk"><svg class="minibars" id="wkMed" viewBox="0 0 140 26" preserveAspectRatio="none" role="img"></svg><span>7일 복용 확인율</span></div></div>
@@ -721,12 +721,12 @@ svg.ringsvg{width:60px;height:60px;flex:none}
   </div>
 
   <div class="grid">
-    <!-- 낙상 감지 + 자세 보기 -->
+    <!-- 쓰러짐 감지 + 자세 보기 -->
     <article class="card fcard" id="f-fall" style="--acc:#e03131">
       <div class="fhead"><div class="ficon"><svg class="i"><use href="#i-fall"/></svg></div>
-        <div><h3>낙상 감지</h3><div class="what">카메라가 넘어지는 동작을 보면 바로 알림</div></div><span class="badge live">실시간</span></div>
+        <div><h3>쓰러짐 감지</h3><div class="what">카메라가 넘어지는 동작을 보면 바로 알림</div></div><span class="badge live">실시간</span></div>
       <div class="stats">
-        <div class="stat"><div class="label">오늘 낙상</div><div class="value num" id="sFall">0<small>건</small></div></div>
+        <div class="stat"><div class="label">오늘 쓰러짐</div><div class="value num" id="sFall">0<small>건</small></div></div>
         <div class="stat"><div class="label">움직임 없음</div><div class="value num" id="sNoMotion">0<small>건</small></div></div>
         <div class="stat"><div class="label">마지막 감지</div><div class="value num" id="sFallLast" style="font-size:15px">-</div></div>
       </div>
@@ -889,14 +889,14 @@ svg.ringsvg{width:60px;height:60px;flex:none}
   <div class="muted" style="margin:0 0 8px">① 가상 로봇 — 상태(배터리·거리·자세)를 2초마다 보내요</div>
   <div class="demo-buttons">
     <button id="vrToggle" aria-pressed="false"><b>🤖 가상 로봇 켜기</b><span>연결·배터리·거리·자세</span></button>
-    <button id="vrFall"><b>🤸 넘어지는 장면</b><span>스틱맨이 쓰러진 뒤 낙상 알람</span></button>
+    <button id="vrFall"><b>🤸 넘어지는 장면</b><span>스틱맨이 넘어진 뒤 쓰러짐 알람</span></button>
     <button id="vrLowBat"><b>🔋 배터리 부족</b><span>MechDog 배터리 15%</span></button>
     <button id="vrFar"><b>🚶 사용자가 멀어짐</b><span>따라오는 거리가 한도를 넘음</span></button>
     <button id="vrTip"><b>🐕 로봇 넘어짐</b><span>기울기 센서 → 오류 발생</span></button>
   </div>
   <div class="muted" style="margin:4px 0 8px">② 알람 — 로봇이 보내는 알람을 흉내 내요</div>
   <div class="demo-buttons">
-    <button data-source="camera" data-conf="0.91"><b>🧍 낙상 감지</b><span>카메라가 넘어지는 동작 감지</span></button>
+    <button data-source="camera" data-conf="0.91"><b>🧍 쓰러짐 감지</b><span>카메라가 넘어지는 동작 감지</span></button>
     <button data-source="touch"><b>🆘 터치 3초 신고</b><span>머리 터치 센서</span></button>
     <button data-source="voice" data-conf="0.93"><b>🗣️ "도와줘"</b><span>10초 안에 두 번 말함</span></button>
     <button data-source="no_motion"><b>⏸️ 움직임 없음</b><span>오래 움직이지 않음</span></button>
@@ -1538,12 +1538,12 @@ function heroBat(valId, tubeId, cell){   // 세로 배터리 통. 값이 없으�
 function renderHero(c){
   const s = robot.status, lv = M.linkView(robot), act = M.activityView(robot);
   $("robotCard").className = "pane s-" + lv.state;
-  // 알람이 없다는 것과 '감시 중'은 다르다: 로봇이 끊기면 새 낙상·신고를 받을 수 없다는 것을 함께 보여 줌
+  // 알람이 없다는 것과 '감시 중'은 다르다: 로봇이 끊기면 새 쓰러짐·신고를 받을 수 없다는 것을 함께 보여 줌
   const WATCH = {
-    ok:      ["ok", "● 로봇 연결됨 — 낙상·위급 신고 알림을 받을 수 있어요"],
+    ok:      ["ok", "● 로봇 연결됨 — 쓰러짐·위급 신고 알림을 받을 수 있어요"],
     warn:    ["warn", "◐ 로봇 응답이 늦어요 — 알림이 늦게 올 수 있어요"],
-    off:     ["off", "◌ 로봇이 끊겨 지금은 새 낙상·위급 신고를 받을 수 없어요"],
-    never:   ["off", "○ 로봇 신호를 받은 적 없어요 — 아직 낙상·위급 신고를 받을 수 없어요"],
+    off:     ["off", "◌ 로봇이 끊겨 지금은 새 쓰러짐·위급 신고를 받을 수 없어요"],
+    never:   ["off", "○ 로봇 신호를 받은 적 없어요 — 아직 쓰러짐·위급 신고를 받을 수 없어요"],
     unknown: ["off", "○ 대시보드 인터넷이 끊겨 로봇 상태를 확인할 수 없어요"],
   }[lv.state];
   $("watchLine").className = "watch " + WATCH[0];
@@ -1908,7 +1908,7 @@ if (MOCK){
   $("vrFall").addEventListener("click", () => {
     vrEnsure();
     vr.fallStart = Date.now();
-    $("message").textContent = "시연: 스틱맨이 넘어져요. 곧 낙상 알람이 와요.";
+    $("message").textContent = "시연: 스틱맨이 넘어져요. 곧 쓰러짐 알람이 와요.";
     setTimeout(() => { store.demo.raiseAlert("camera", 0.92); refresh(); }, 2200);
     setTimeout(() => { vr.fallStart = 0; }, 12000);   // 12초 뒤 다시 일어나요
   });
