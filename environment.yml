@@ -38,7 +38,6 @@ dependencies:
       - sherpa-onnx==2.0.1   # 음성 명령 SenseVoiceSmall (음성 Phase 5). 모델은 별도 다운로드 (docs/setup.md 5). Vosk는 D-017로 뺌
       - onnxruntime==1.32.0   # Silero VAD (음성 Phase 4). 모델은 별도 다운로드 (docs/setup.md 5). silero-vad 패키지는 torch를 끌어와서 안 씀
       - websockets==17.4   # 원격 STT 클라이언트 (adapters/remote_stt.py, BSD-3-Clause). STT_BACKEND=remote일 때만 import
-      # TODO(B): ECAPA-TDNN(F5) 실행 방식 확정 후 추가 (onnxruntime 재사용 우선, speechbrain은 torch 필요)
       # TODO(A): 비전 추론 방식 확정 후 추가
       #   - ultralytics        (학습·변환은 PC에서, Pi는 추론만)
       #   - picamera2 / hailort 은 apt 설치 → docs/setup.md 참고 (여기 넣지 말 것)
