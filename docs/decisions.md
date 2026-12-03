@@ -279,6 +279,7 @@
   회전 명령을 더 보냈다(ESP32가 busy로 거절). 지켜보기는 끝나는 시점이 없어 "출발"을 막으면 대시보드 멈춤 전까지 음성 보행을 못 한다.
 - 한계: 지켜보며 돈 양은 버린다 → 다음 "방으로 보내기"는 마커 쪽으로 되돌기 없이 시작한다 (보행으로 위치도 바뀌므로 마커를 다시 찾음).
 - 남은 것: 대시보드 리듬 보행 시작도 지켜보기 중에 허용된다(`RhythmController`, A). 같은 방식으로 맞출지는 A 판단.
+  → **2026-12-03 A: 같은 방식으로 맞춤** — 대시보드 보행 시작이 조건을 통과하면 지켜보기를 끝내고 `nav_stop` 뒤 `walk`. 시작 못 하면 지켜보기 유지.
   보행 거절 시 사용자 알림, PC STT 서버 자동 실행은 보류 (2026-12-03).
 
 ## D-025 음성 복약 확인은 "약 먹기 완료"·"약 먹기 완료요" (확정, 2026-12-03)
@@ -315,3 +316,4 @@ Supabase에 마이그레이션을 적용하면 여기에 남긴다.
 | 2026-11-30 | 006 | D (Claude Code, Supabase MCP) | 연결 끊김 알람 기준 30초(`alert_rules.after_seconds`)·끊김 구간당 1건, `robot_latest.age_seconds`. 적용 후 확인: 열 순서 유지, authenticated 뷰 읽기 가능·검사 함수 실행 불가, pg_cron 정상. 적용 전 `disconnected` 알람 누적 1012건(미확인 83) — 지우지 않음 |
 | 2026-12-02 | 007 | A (Claude Code, Supabase MCP `supabase-cloud`) | `robot_commands`·`robot_rooms`·RPC 3개·`alert_rules nav_lost` (M6, D-019). 적용 전 로컬에서 rollback 트랜잭션으로 시험. 적용 후 확인: 마이그레이션 목록 001~007, `nav_lost` warning/600, 두 표 RLS 켜짐·0행, authenticated는 표 읽기·`request_robot_command`만 (직접 insert·`claim_robot_commands`·`set_robot_rooms` 불가), anon 전부 불가. 보안 점검: 새 경고는 `request_robot_command`(SECURITY DEFINER를 로그인 사용자가 실행) 1건 — 의도된 것 (`ack_alert`와 같은 방식, 함수 안에서 care_team 확인). 기존 경고(함수 3개 search_path, 유출 비밀번호 보호 꺼짐, `alert_reports` 정책 없음)는 그대로 → D 확인 |
 | 2026-12-02 | 008 | A (Claude Code, Supabase MCP `supabase-cloud`) | `settings.watch_after_arrival` (M5 줄인 버전, D-020). 적용 전 로컬에서 rollback 트랜잭션으로 시험. 적용 후 확인: 마이그레이션 001~008, 기존 행 값 true(기본), authenticated는 이 열 수정 가능·`id` 수정 불가, anon 읽기 불가. 참고: 클라우드 `target_bpm`은 100 (리듬 보행·음성 "출발" 박자) |
+| 2026-12-03 | 009 | A (Claude Code, Supabase MCP `supabase-cloud`) | `settings.target_bpm` CHECK 50~110·기본 50, 공유 행 100 → **50** (D-023, C 작성). 적용 후 확인: 마이그레이션 001~009, `target_bpm`=50, CHECK 50~110, 기본값 50, 다른 설정(`follow_limit_cm` 180, `watch_after_arrival` true) 그대로 |

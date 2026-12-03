@@ -66,7 +66,8 @@ def build(settings: Settings):
     nav = build_nav(settings, remote, sync.submit, esp32.send, ctrl.next_id, worker=commands,   # 끄면 None
                     watch_enabled=lambda: settings_sync.watch_after_arrival)
     rhythm = build_rhythm(settings, commands, esp32.send, ctrl.next_id, lambda: settings_sync.target_bpm,
-                          nav.cancel if nav is not None else None)
+                          nav.cancel if nav is not None else None,
+                          (lambda: nav.watching) if nav is not None else (lambda: False))
     guide = build_voice_guide(settings, commands, esp32.send, ctrl.next_id)   # F4 발성 안내 (A). 끄면 None
     if guide is not None:
         ctrl.mode_override = guide.mode_override   # 안내 중 status·이동·리듬이 "voice"로 봄
